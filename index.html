@@ -77,24 +77,15 @@
                 <p id="login-screen-desc" class="text-xs sm:text-sm text-slate-300 leading-relaxed">
                     Discord公式認証ページへ移動してログインすると、大会選択画面へ進みます。
                 </p>
-                <p class="text-[11px] font-mono text-slate-400">
-                    Client ID: <span id="login-display-client-id" class="text-indigo-300">1580443511252062291</span> / 許可ID: <span id="login-display-allowed-id" class="text-amber-300">1347352505478287504</span>
-                </p>
-            </div>
-            <div id="login-screen-error" class="hidden p-3 rounded-xl bg-rose-950/80 border border-rose-500/50 text-xs font-bold text-rose-200 text-left break-all"></div>
-            <div class="space-y-2.5">
+               <div class="space-y-2.5">
                 <button type="button" id="btn-login-screen-discord" class="w-full py-3.5 px-5 rounded-2xl bg-[#5865F2] hover:bg-[#4752C4] text-white font-black text-sm flex items-center justify-center gap-2 shadow-lg transition active:scale-95">
                     <i data-lucide="log-in" class="w-4 h-4"></i>
                     <span>Discord公式ページでログイン</span>
                 </button>
-                <button type="button" id="btn-login-screen-settings" class="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-bold text-xs flex items-center justify-center gap-1.5 transition">
-                    <i data-lucide="settings" class="w-3.5 h-3.5 text-lime-400"></i>
-                    <span>Client ID / 許可ID / クラウド同期設定</span>
-                </button>
             </div>
         </div>
     </div>
-
+        
     <!-- アプリケーションメインシェル -->
     <div id="app-shell" class="hidden min-h-screen flex flex-col">
         <header class="bg-slate-900/95 border-b border-slate-800 sticky top-0 z-30 backdrop-blur-md">
