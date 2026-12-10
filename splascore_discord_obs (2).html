@@ -1,0 +1,2771 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SplaScore - スプラトゥーン大会進行＆OBSリアルタイムスコアボード</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@800;900&family=Montserrat:ital,wght@0,800;0,900;1,900&family=Noto+Sans+JP:wght@500;700;900&display=swap" rel="stylesheet">
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        body {
+            font-family: 'Noto Sans JP', sans-serif;
+        }
+        .font-esports {
+            font-family: 'Montserrat', 'M PLUS Rounded 1c', 'Noto Sans JP', sans-serif;
+        }
+        body.obs-mode {
+            background-color: transparent !important;
+            overflow: hidden;
+        }
+        .checkerboard-bg {
+            background-color: #1e293b;
+            background-image:
+                linear-gradient(45deg, #334155 25%, transparent 25%),
+                linear-gradient(-45deg, #334155 25%, transparent 25%),
+                linear-gradient(45deg, transparent 75%, #334155 75%),
+                linear-gradient(-45deg, transparent 75%, #334155 75%);
+            background-size: 24px 24px;
+            background-position: 0 0, 0 12px, 12px -12px, -12px 0;
+        }
+        .clip-phase-back,
+        .clip-phase-front,
+        .clip-team-left-back,
+        .clip-team-left-front {
+            clip-path: polygon(0 0, 86% 0, 100% 100%, 14% 100%);
+        }
+        .clip-team-right-back,
+        .clip-team-right-front {
+            clip-path: polygon(14% 0, 100% 0, 86% 100%, 0 100%);
+        }
+        @keyframes scorePop {
+            0% { transform: scale(1); }
+            35% { transform: scale(1.4) rotate(-2deg); }
+            70% { transform: scale(0.94) rotate(2deg); }
+            100% { transform: scale(1) rotate(0deg); }
+        }
+        .animate-score-pop {
+            animation: scorePop 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        @keyframes winPulse {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.06); }
+        }
+        .animate-win-badge {
+            animation: winPulse 1.5s infinite ease-in-out;
+        }
+    </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen selection:bg-lime-400 selection:text-slate-950">
+
+    <!-- OBS全画面オーバーレイ用ビュー -->
+    <div id="obs-fullscreen-view" class="hidden fixed inset-0 w-screen h-screen overflow-hidden">
+        <div id="obs-scoreboard-container" class="w-full h-full"></div>
+    </div>
+
+    <!-- ログイン画面（管理画面の最初に表示） -->
+    <div id="login-first-screen" class="min-h-screen flex items-center justify-center p-4 bg-slate-950">
+        <div class="bg-slate-900 border-2 border-indigo-500/60 rounded-3xl max-w-md w-full p-6 sm:p-8 shadow-2xl space-y-6 text-center">
+            <div class="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-lime-400 to-cyan-500 flex items-center justify-center text-slate-950 font-esports font-black text-2xl shadow-lg">
+                S
+            </div>
+            <div class="space-y-2">
+                <span class="inline-block px-3 py-1 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 text-xs font-black">SplaScore 運営ログイン</span>
+                <h2 id="login-screen-title" class="text-2xl font-black text-white">Discordでログインしてください</h2>
+                <p id="login-screen-desc" class="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                    Discord公式認証ページへ移動してログインすると、大会選択画面へ進みます。
+                </p>
+                <p class="text-[11px] font-mono text-slate-400">
+                    Client ID: <span id="login-display-client-id" class="text-indigo-300">1580443511252062291</span> / 許可ID: <span id="login-display-allowed-id" class="text-amber-300">1347352505478287504</span>
+                </p>
+            </div>
+            <div id="login-screen-error" class="hidden p-3 rounded-xl bg-rose-950/80 border border-rose-500/50 text-xs font-bold text-rose-200 text-left break-all"></div>
+            <div class="space-y-2.5">
+                <button type="button" id="btn-login-screen-discord" class="w-full py-3.5 px-5 rounded-2xl bg-[#5865F2] hover:bg-[#4752C4] text-white font-black text-sm flex items-center justify-center gap-2 shadow-lg transition active:scale-95">
+                    <i data-lucide="log-in" class="w-4 h-4"></i>
+                    <span>Discord公式ページでログイン</span>
+                </button>
+                <button type="button" id="btn-login-screen-settings" class="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-bold text-xs flex items-center justify-center gap-1.5 transition">
+                    <i data-lucide="settings" class="w-3.5 h-3.5 text-lime-400"></i>
+                    <span>Client ID / 許可ID / クラウド同期設定</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- アプリケーションメインシェル -->
+    <div id="app-shell" class="hidden min-h-screen flex flex-col">
+        <header class="bg-slate-900/95 border-b border-slate-800 sticky top-0 z-30 backdrop-blur-md">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
+                <button type="button" id="btn-home-logo" class="flex items-center gap-3 text-left group">
+                    <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-lime-400 to-cyan-500 flex items-center justify-center text-slate-950 font-esports font-black text-lg shadow-lg">
+                        S
+                    </div>
+                    <div>
+                        <h1 class="font-esports font-black text-xl sm:text-2xl tracking-tight text-white">SplaScore</h1>
+                        <p class="text-[11px] text-slate-400">スプラトゥーン大会進行 ＆ OBSリアルタイムスコアボード</p>
+                    </div>
+                </button>
+
+                <div class="flex items-center gap-2 sm:gap-3">
+                    <button type="button" id="btn-open-cloud-modal" class="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-300 transition active:scale-95">
+                        <span id="sync-dot" class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse"></span>
+                        <span id="sync-text">接続中...</span>
+                        <i data-lucide="settings" class="w-3.5 h-3.5 text-slate-400"></i>
+                    </button>
+
+                    <div id="discord-user-chip" class="hidden items-center gap-1.5 px-3 py-1.5 rounded-full bg-indigo-950/90 border border-indigo-500/50 text-xs font-bold text-indigo-200">
+                        <i data-lucide="shield-check" class="w-3.5 h-3.5 text-lime-400"></i>
+                        <span id="discord-user-label">運営認証済</span>
+                        <button type="button" id="btn-discord-logout" class="ml-1 text-[10px] text-rose-300 hover:text-white underline">ログアウト</button>
+                    </div>
+
+                    <button type="button" id="btn-switch-obs" class="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs sm:text-sm font-bold border border-slate-700 transition active:scale-95">
+                        <i data-lucide="monitor-play" class="w-4 h-4 text-lime-400"></i>
+                        <span class="hidden sm:inline">OBS全画面表示</span>
+                    </button>
+                </div>
+            </div>
+        </header>
+
+        <!-- 画面1：大会選択画面 -->
+        <div id="view-tournament-list" class="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-6">
+            <section class="bg-slate-900 border-2 border-slate-700 rounded-3xl p-5 sm:p-8 shadow-2xl">
+                <div class="flex items-center justify-between gap-2 mb-5">
+                    <h2 class="text-xl sm:text-2xl font-black text-white tracking-wide flex items-center gap-2.5">
+                        <i data-lucide="trophy" class="w-6 h-6 text-lime-400"></i>
+                        <span>大会を選択する</span>
+                    </h2>
+                    <span id="tournament-count-badge" class="text-xs font-bold px-3 py-1 rounded-full bg-slate-800 text-slate-300 border border-slate-700">0大会</span>
+                </div>
+                <div id="tournament-cards-container" class="space-y-3.5"></div>
+            </section>
+
+            <section class="bg-slate-900 border-2 border-slate-700 rounded-3xl p-4 sm:p-6 shadow-xl">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <button type="button" id="btn-open-add-tournament" class="py-4 px-6 rounded-2xl bg-slate-950 hover:bg-slate-800 border-2 border-slate-600 hover:border-lime-400 text-white font-black text-base sm:text-lg flex items-center justify-center gap-2.5 transition active:scale-95">
+                        <i data-lucide="plus-circle" class="w-5 h-5 text-lime-400"></i>
+                        <span>大会を追加する</span>
+                    </button>
+                    <button type="button" id="btn-open-edit-tournaments" class="py-4 px-6 rounded-2xl bg-slate-950 hover:bg-slate-800 border-2 border-slate-600 hover:border-cyan-400 text-white font-black text-base sm:text-lg flex items-center justify-center gap-2.5 transition active:scale-95">
+                        <i data-lucide="edit-3" class="w-5 h-5 text-cyan-400"></i>
+                        <span>大会を編集する</span>
+                    </button>
+                </div>
+            </section>
+        </div>
+
+        <!-- 画面2：大会ダッシュボード＆対戦表画面 -->
+        <div id="view-tournament-dashboard" class="hidden flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+                <button type="button" id="btn-back-to-tournaments" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs sm:text-sm font-bold text-slate-300 hover:text-white transition">
+                    <i data-lucide="arrow-left" class="w-4 h-4 text-lime-400"></i>
+                    <span>大会一覧に戻る</span>
+                </button>
+                <div class="flex items-center gap-2">
+                    <span id="dashboard-tournament-id-chip" class="text-[11px] font-mono px-2.5 py-1 rounded-lg bg-slate-900 text-lime-300 border border-slate-800"></span>
+                    <span id="dashboard-tournament-date" class="text-xs font-bold text-slate-400"></span>
+                </div>
+            </div>
+
+            <div id="viewer-mode-banner" class="hidden bg-gradient-to-r from-cyan-950/90 via-slate-900 to-indigo-950/90 border-2 border-cyan-500/40 rounded-2xl p-3.5 sm:px-5 flex flex-wrap items-center justify-between gap-3 shadow-lg">
+                <div class="flex items-center gap-2.5">
+                    <span class="px-2.5 py-1 rounded-full bg-cyan-400 text-slate-950 text-xs font-black flex items-center gap-1">
+                        <i data-lucide="eye" class="w-3.5 h-3.5"></i> 視聴者閲覧モード
+                    </span>
+                    <span id="viewer-sync-note" class="text-xs text-slate-200 font-bold">最新の対戦表・スコアを表示しています</span>
+                </div>
+                <button type="button" id="btn-viewer-reload" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-bold text-white flex items-center gap-1.5 transition">
+                    <i data-lucide="refresh-cw" class="w-3.5 h-3.5 text-cyan-400"></i> 最新情報に更新
+                </button>
+            </div>
+
+            <section class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-slate-900/80 border-2 border-slate-800 rounded-3xl p-4 sm:p-6 shadow-xl">
+                <div class="min-w-0">
+                    <h2 id="dashboard-tournament-title" class="text-2xl sm:text-3xl font-black text-white tracking-tight truncate">○○大会</h2>
+                    <p id="dashboard-tournament-subtitle" class="text-xs text-slate-400 mt-1">予選ブロック・本戦トーナメントの試合をクリックして結果編集やOBS管理画面へ移動できます</p>
+                </div>
+
+                <div id="dashboard-admin-actions" class="flex flex-wrap items-center gap-2.5 sm:gap-3 shrink-0">
+                    <button type="button" id="btn-open-share-bracket" class="px-4 py-3 rounded-2xl bg-cyan-950/90 hover:bg-cyan-900 border-2 border-cyan-500/70 hover:border-cyan-300 text-white font-black text-xs sm:text-sm flex items-center gap-2 transition active:scale-95">
+                        <i data-lucide="share-2" class="w-4 h-4 text-cyan-400"></i>
+                        <span>対戦表を共有</span>
+                    </button>
+
+                    <button type="button" id="btn-open-spectate-modal" class="px-4 py-3 rounded-2xl bg-indigo-950/90 hover:bg-indigo-900 border-2 border-indigo-500/70 hover:border-lime-400 text-white font-black text-xs sm:text-sm flex items-center gap-2 transition active:scale-95">
+                        <i data-lucide="tv" class="w-4 h-4 text-lime-400"></i>
+                        <span>観戦設定</span>
+                        <span id="spectate-count-badge" class="px-2 py-0.5 rounded-full bg-lime-400 text-slate-950 text-xs font-black">0</span>
+                    </button>
+
+                    <button type="button" id="btn-open-create-bracket" class="px-4 py-3 rounded-2xl bg-slate-950 hover:bg-slate-800 border-2 border-slate-600 hover:border-lime-400 text-white font-black text-xs sm:text-sm flex items-center gap-2 transition active:scale-95">
+                        <i data-lucide="grid" class="w-4 h-4 text-lime-400"></i>
+                        <span>対戦表をつくる</span>
+                    </button>
+
+                    <button type="button" id="btn-open-update-bracket" class="px-4 py-3 rounded-2xl bg-slate-950 hover:bg-slate-800 border-2 border-slate-600 hover:border-amber-400 text-white font-black text-xs sm:text-sm flex items-center gap-2 transition active:scale-95">
+                        <i data-lucide="refresh-cw" class="w-4 h-4 text-amber-400"></i>
+                        <span>更新する（対戦表）</span>
+                    </button>
+                </div>
+            </section>
+
+            <section id="dashboard-spectate-bar" class="hidden bg-indigo-950/40 border-2 border-indigo-500/40 rounded-2xl p-3.5 sm:px-5 shadow-lg">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                    <div class="flex items-center gap-2">
+                        <i data-lucide="tv" class="w-4 h-4 text-lime-400"></i>
+                        <span class="text-xs font-black text-white tracking-wider">観戦設定マッチ（クリックでOBS管理ページへ）</span>
+                    </div>
+                    <button type="button" id="btn-edit-spectate-from-bar" class="text-[11px] font-bold text-indigo-300 hover:text-white underline">観戦マッチを編集</button>
+                </div>
+                <div id="dashboard-spectate-list" class="flex flex-wrap items-center gap-2"></div>
+            </section>
+
+            <section class="bg-slate-900 border-2 border-slate-700 rounded-3xl p-4 sm:p-6 shadow-2xl">
+                <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-0">
+                    <div class="lg:col-span-5 lg:pr-6 lg:border-r-2 lg:border-slate-700 flex flex-col">
+                        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+                            <div class="flex items-center gap-2">
+                                <h3 class="text-xl sm:text-2xl font-black text-white tracking-wider">予選</h3>
+                                <span id="yosen-advance-badge" class="text-[11px] font-black px-2.5 py-0.5 rounded-full bg-amber-400/15 text-amber-300 border border-amber-400/30">各上位2チーム進出</span>
+                            </div>
+                            <button type="button" id="btn-add-yosen-block" class="text-xs font-bold px-2.5 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 text-lime-300 border border-slate-700 flex items-center gap-1 transition">
+                                <i data-lucide="plus" class="w-3.5 h-3.5"></i> ブロック追加
+                            </button>
+                        </div>
+                        <div id="yosen-blocks-container" class="space-y-3.5 flex-1"></div>
+                    </div>
+
+                    <div class="lg:col-span-7 lg:pl-6 flex flex-col">
+                        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+                            <div class="flex items-center gap-2">
+                                <h3 class="text-xl sm:text-2xl font-black text-white tracking-wider">本戦</h3>
+                                <span id="honsen-size-badge" class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">4チーム制</span>
+                            </div>
+                            <button type="button" id="btn-sync-qualifiers-to-honsen" class="text-xs font-bold px-3 py-1 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 flex items-center gap-1.5 transition">
+                                <i data-lucide="arrow-right-circle" class="w-3.5 h-3.5"></i> 予選通過チームを本戦へ反映
+                            </button>
+                        </div>
+                        <div class="flex-1 overflow-x-auto pb-2">
+                            <div id="honsen-bracket-container" class="min-w-[540px] py-2"></div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </div>
+
+        <!-- 画面3：OBS管理＆リアルタイム得点操作ビュー -->
+        <div id="view-obs-manager" class="hidden flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 sm:px-5 flex flex-wrap items-center justify-between gap-3 shadow-lg">
+                <div class="flex items-center gap-3">
+                    <button type="button" id="btn-back-to-dashboard" class="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs sm:text-sm font-black border border-slate-700 transition active:scale-95">
+                        <i data-lucide="arrow-left" class="w-4 h-4 text-lime-400"></i>
+                        <span>対戦表（大会画面）に戻る</span>
+                    </button>
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <span id="obs-mgr-context-badge" class="px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 text-[11px] font-black">OBS管理</span>
+                            <h2 id="obs-mgr-match-title" class="font-black text-sm sm:text-base text-white">試合スコア ＆ OBSオーバーレイ調整</h2>
+                        </div>
+                        <p class="text-[11px] text-slate-400">ここで更新したスコア・WIN結果は自動で対戦表にも反映されます</p>
+                    </div>
+                </div>
+
+                <div id="obs-mgr-pool-switcher" class="hidden flex flex-wrap items-center gap-1.5">
+                    <span id="obs-mgr-switcher-label" class="text-[11px] font-bold text-lime-300 mr-1">観戦マッチ切替:</span>
+                    <div id="obs-mgr-pool-buttons" class="flex flex-wrap items-center gap-1.5"></div>
+                </div>
+            </div>
+
+            <section class="bg-slate-900/90 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
+                <div class="px-4 sm:px-6 py-3.5 bg-slate-800/60 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex items-center gap-2">
+                        <i data-lucide="eye" class="w-5 h-5 text-lime-400"></i>
+                        <h3 class="font-bold text-sm sm:text-base text-white">OBS表示 リアルタイムプレビュー</h3>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-2">
+                        <button type="button" id="btn-toggle-members" class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-slate-200 transition active:scale-95">
+                            <i data-lucide="users" class="w-3.5 h-3.5 text-cyan-400"></i>
+                            <span>メンバー名:</span>
+                            <span id="toggle-members-badge" class="px-1.5 py-0.5 rounded bg-lime-400 text-slate-950 font-black text-[11px]">ON</span>
+                        </button>
+
+                        <div class="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs">
+                            <button type="button" id="layout-btn-horizontal" class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-lime-400 text-slate-950 font-black transition">
+                                <i data-lucide="columns-2" class="w-3.5 h-3.5"></i>
+                                <span>横並び型</span>
+                            </button>
+                            <button type="button" id="layout-btn-vertical" class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-slate-400 hover:text-white font-bold transition">
+                                <i data-lucide="rows-2" class="w-3.5 h-3.5"></i>
+                                <span>縦積み長方形型</span>
+                            </button>
+                        </div>
+
+                        <div class="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs">
+                            <button type="button" id="bg-toggle-checker" class="px-2.5 py-1 rounded-lg bg-slate-800 text-white font-bold transition">透過(市松)</button>
+                            <button type="button" id="bg-toggle-dark" class="px-2.5 py-1 rounded-lg text-slate-400 hover:text-white font-bold transition">ゲーム画面風</button>
+                        </div>
+
+                        <button type="button" id="btn-copy-obs-url" class="flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-lime-400 to-emerald-500 hover:from-lime-300 hover:to-emerald-400 text-slate-950 font-black text-xs sm:text-sm shadow-lg shadow-lime-500/20 transition active:scale-95">
+                            <i data-lucide="copy" class="w-4 h-4"></i>
+                            <span>OBS用URLをコピー</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div id="preview-stage" class="checkerboard-bg p-4 sm:p-6 flex flex-col items-center justify-center min-h-[240px] relative transition-colors duration-300 overflow-x-auto">
+                    <div id="admin-preview-container" class="w-full flex justify-center"></div>
+                </div>
+
+                <div class="px-4 sm:px-6 py-2.5 bg-slate-950/80 border-t border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-400">
+                    <div class="flex items-center gap-2 truncate">
+                        <span class="font-bold text-slate-300 shrink-0">OBSブラウザソースURL:</span>
+                        <code id="obs-url-display" class="text-lime-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-800 truncate select-all"></code>
+                    </div>
+                    <span class="text-[11px] font-bold text-amber-300/90 shrink-0">※OBS推奨サイズ: 幅 1920 × 高さ 1080（全画面オーバーレイ）</span>
+                </div>
+            </section>
+
+            <section class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                <div class="lg:col-span-4 bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-lg flex flex-col justify-between">
+                    <div>
+                        <div class="flex items-center justify-between mb-2">
+                            <label for="input-room-id" class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-indigo-400">
+                                <i data-lucide="hash" class="w-4 h-4"></i> ルームID（試合連動ID）
+                            </label>
+                            <button type="button" id="btn-reset-match-room-id" class="text-[11px] font-bold text-indigo-300 hover:text-white bg-indigo-500/15 hover:bg-indigo-500/30 border border-indigo-500/30 px-2 py-0.5 rounded-lg transition">
+                                標準IDに戻す
+                            </button>
+                        </div>
+                        <div class="flex gap-2">
+                            <input type="text" id="input-room-id" placeholder="例: cup1-yosen-1-1" class="w-full bg-slate-950 border border-slate-700 focus:border-indigo-500 rounded-xl px-3.5 py-2.5 text-sm font-mono font-bold text-white outline-none transition">
+                            <button type="button" id="btn-apply-room" class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-sm shrink-0 transition active:scale-95">切替</button>
+                        </div>
+                    </div>
+                    <p class="text-[11px] text-slate-400 mt-2.5 leading-relaxed">
+                        予選は <code class="text-indigo-300">yosen-ブロック-プール</code>、本戦は <code class="text-indigo-300">honsen-rラウンド-試合</code> 形式で自動付与されます。
+                    </p>
+                </div>
+
+                <div class="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-lg">
+                    <label class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-400 mb-3">
+                        <i data-lucide="trophy" class="w-4 h-4"></i> 試合フェーズ ＆ 勝利条件
+                    </label>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                            <span class="block text-xs text-slate-400 mb-1.5 font-bold">フェーズ表示</span>
+                            <div class="grid grid-cols-4 gap-1 mb-2">
+                                <button type="button" data-phase="予選" class="phase-preset-btn py-1.5 px-1 rounded-xl font-black text-xs border transition">予選</button>
+                                <button type="button" data-phase="本戦" class="phase-preset-btn py-1.5 px-1 rounded-xl font-black text-xs border transition">本戦</button>
+                                <button type="button" data-phase="準決勝" class="phase-preset-btn py-1.5 px-1 rounded-xl font-black text-xs border transition">準決勝</button>
+                                <button type="button" data-phase="決勝" class="phase-preset-btn py-1.5 px-1 rounded-xl font-black text-xs border transition">決勝</button>
+                            </div>
+                            <div class="flex items-center gap-1.5">
+                                <input type="text" id="input-phase-custom" placeholder="自由入力" class="flex-1 min-w-0 bg-slate-950 border border-slate-700 focus:border-amber-400 rounded-xl px-3 py-1.5 text-xs font-bold text-white outline-none">
+                                <div class="flex items-center gap-1 shrink-0">
+                                    <button type="button" data-phase-color="#0047AB" class="w-6 h-6 rounded-lg border border-slate-600" style="background-color: #0047AB;"></button>
+                                    <button type="button" data-phase-color="#EC4899" class="w-6 h-6 rounded-lg border border-slate-600" style="background-color: #EC4899;"></button>
+                                    <button type="button" data-phase-color="#84CC16" class="w-6 h-6 rounded-lg border border-slate-600" style="background-color: #84CC16;"></button>
+                                    <label class="w-7 h-7 rounded-lg border border-slate-600 overflow-hidden cursor-pointer relative flex items-center justify-center bg-slate-800">
+                                        <i data-lucide="pipette" class="w-3.5 h-3.5 text-white pointer-events-none"></i>
+                                        <input type="color" id="input-phase-color" class="opacity-0 absolute inset-0 w-full h-full cursor-pointer">
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div>
+                            <span class="block text-xs text-slate-400 mb-1.5 font-bold">勝利条件（〇本先取）</span>
+                            <div class="grid grid-cols-3 gap-1.5 mb-2">
+                                <button type="button" data-target="2" class="target-preset-btn py-2 px-2 rounded-xl font-black text-xs border transition">2本先取</button>
+                                <button type="button" data-target="3" class="target-preset-btn py-2 px-2 rounded-xl font-black text-xs border transition">3本先取</button>
+                                <button type="button" data-target="4" class="target-preset-btn py-2 px-2 rounded-xl font-black text-xs border transition">4本先取</button>
+                            </div>
+                            <div class="flex items-center gap-1.5">
+                                <button type="button" id="btn-target-minus" class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-black flex items-center justify-center border border-slate-700">
+                                    <i data-lucide="minus" class="w-3.5 h-3.5"></i>
+                                </button>
+                                <input type="number" id="input-target-wins" min="1" max="99" value="2" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-2 py-1.5 text-center text-xs font-black text-white outline-none">
+                                <button type="button" id="btn-target-plus" class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-black flex items-center justify-center border border-slate-700">
+                                    <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+                                </button>
+                                <span class="text-xs font-bold text-slate-300 shrink-0">本先取</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="lg:col-span-3 bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-lg flex flex-col justify-between">
+                    <label class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-rose-400 mb-3">
+                        <i data-lucide="zap" class="w-4 h-4"></i> クイック操作
+                    </label>
+                    <div class="space-y-2.5">
+                        <button type="button" id="btn-swap-teams" class="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm border border-slate-700 transition active:scale-95">
+                            <i data-lucide="arrow-left-right" class="w-4 h-4 text-cyan-400"></i>
+                            <span>チームA / B を入れ替え</span>
+                        </button>
+                        <button type="button" id="btn-reset-scores" class="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 font-bold text-sm border border-rose-500/30 transition active:scale-95">
+                            <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
+                            <span>スコアのみ 0-0 にリセット</span>
+                        </button>
+                    </div>
+                </div>
+            </section>
+
+            <section class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div id="card-team-a" class="bg-slate-900 border-2 border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xl relative overflow-hidden">
+                    <div id="accent-bar-a" class="absolute top-0 left-0 right-0 h-2 bg-yellow-400"></div>
+                    <div class="flex items-center justify-between gap-2 mb-4">
+                        <div class="flex items-center gap-2">
+                            <span class="px-2.5 py-1 rounded-lg bg-slate-800 text-xs font-black tracking-wider text-slate-300">ALPHA / 左側・上段</span>
+                            <span id="win-tag-a" class="hidden px-2.5 py-1 rounded-lg bg-amber-400 text-slate-950 text-xs font-black">WIN!</span>
+                        </div>
+                        <button type="button" id="btn-reset-a" class="text-xs text-slate-400 hover:text-white flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-slate-800">
+                            <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i> 0に戻す
+                        </button>
+                    </div>
+                    <div class="mb-4">
+                        <label for="input-name-a" class="block text-xs font-bold text-slate-400 mb-1.5">チームA チーム名</label>
+                        <input type="text" id="input-name-a" maxlength="24" class="w-full bg-slate-950 border border-slate-700 focus:border-white rounded-xl px-4 py-3 text-base sm:text-lg font-black text-white outline-none">
+                    </div>
+                    <div class="mb-5">
+                        <label for="input-members-a" class="block text-xs font-bold text-slate-400 mb-1.5">メンバー名（改行・スペース区切りで最大4名）</label>
+                        <textarea id="input-members-a" rows="2" maxlength="120" class="w-full bg-slate-950 border border-slate-700 focus:border-white rounded-xl px-3.5 py-2 text-xs sm:text-sm font-bold text-slate-200 outline-none resize-none leading-snug"></textarea>
+                    </div>
+                    <div class="mb-6">
+                        <label class="block text-xs font-bold text-slate-400 mb-2">現在の得点</label>
+                        <div class="flex items-center gap-3">
+                            <button type="button" id="btn-minus-a" class="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-slate-800 hover:bg-slate-700 active:scale-95 flex items-center justify-center text-white border border-slate-700 transition">
+                                <i data-lucide="minus" class="w-6 h-6"></i>
+                            </button>
+                            <input type="number" id="input-score-a" min="0" max="99" value="0" class="flex-1 h-14 sm:h-16 bg-slate-950 border border-slate-700 rounded-2xl text-center font-esports font-black text-3xl sm:text-4xl text-white outline-none">
+                            <button type="button" id="btn-plus-a" class="w-20 h-14 sm:w-24 sm:h-16 rounded-2xl bg-lime-400 hover:bg-lime-300 active:scale-95 flex items-center justify-center text-slate-950 font-black text-xl transition shadow-lg shadow-lime-500/20">
+                                <i data-lucide="plus" class="w-7 h-7 stroke-[3]"></i>
+                            </button>
+                        </div>
+                    </div>
+                    <div>
+                        <div class="flex items-center justify-between mb-2">
+                            <label class="text-xs font-bold text-slate-400">インクカラー</label>
+                            <span id="color-hex-a" class="text-xs font-mono text-slate-400">#0047AB</span>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2.5" id="color-presets-a">
+                            <label class="w-9 h-9 rounded-xl border-2 border-slate-700 overflow-hidden cursor-pointer relative flex items-center justify-center bg-slate-800 hover:border-white">
+                                <i data-lucide="pipette" class="w-4 h-4 text-white pointer-events-none"></i>
+                                <input type="color" id="input-color-a" class="opacity-0 absolute inset-0 w-full h-full cursor-pointer">
+                            </label>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="card-team-b" class="bg-slate-900 border-2 border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xl relative overflow-hidden">
+                    <div id="accent-bar-b" class="absolute top-0 left-0 right-0 h-2 bg-pink-500"></div>
+                    <div class="flex items-center justify-between gap-2 mb-4">
+                        <div class="flex items-center gap-2">
+                            <span class="px-2.5 py-1 rounded-lg bg-slate-800 text-xs font-black tracking-wider text-slate-300">BRAVO / 右側・下段</span>
+                            <span id="win-tag-b" class="hidden px-2.5 py-1 rounded-lg bg-amber-400 text-slate-950 text-xs font-black">WIN!</span>
+                        </div>
+                        <button type="button" id="btn-reset-b" class="text-xs text-slate-400 hover:text-white flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-slate-800">
+                            <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i> 0に戻す
+                        </button>
+                    </div>
+                    <div class="mb-4">
+                        <label for="input-name-b" class="block text-xs font-bold text-slate-400 mb-1.5">チームB チーム名</label>
+                        <input type="text" id="input-name-b" maxlength="24" class="w-full bg-slate-950 border border-slate-700 focus:border-white rounded-xl px-4 py-3 text-base sm:text-lg font-black text-white outline-none">
+                    </div>
+                    <div class="mb-5">
+                        <label for="input-members-b" class="block text-xs font-bold text-slate-400 mb-1.5">メンバー名（改行・スペース区切りで最大4名）</label>
+                        <textarea id="input-members-b" rows="2" maxlength="120" class="w-full bg-slate-950 border border-slate-700 focus:border-white rounded-xl px-3.5 py-2 text-xs sm:text-sm font-bold text-slate-200 outline-none resize-none leading-snug"></textarea>
+                    </div>
+                    <div class="mb-6">
+                        <label class="block text-xs font-bold text-slate-400 mb-2">現在の得点</label>
+                        <div class="flex items-center gap-3">
+                            <button type="button" id="btn-minus-b" class="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-slate-800 hover:bg-slate-700 active:scale-95 flex items-center justify-center text-white border border-slate-700 transition">
+                                <i data-lucide="minus" class="w-6 h-6"></i>
+                            </button>
+                            <input type="number" id="input-score-b" min="0" max="99" value="0" class="flex-1 h-14 sm:h-16 bg-slate-950 border border-slate-700 rounded-2xl text-center font-esports font-black text-3xl sm:text-4xl text-white outline-none">
+                            <button type="button" id="btn-plus-b" class="w-20 h-14 sm:w-24 sm:h-16 rounded-2xl bg-lime-400 hover:bg-lime-300 active:scale-95 flex items-center justify-center text-slate-950 font-black text-xl transition shadow-lg shadow-lime-500/20">
+                                <i data-lucide="plus" class="w-7 h-7 stroke-[3]"></i>
+                            </button>
+                        </div>
+                    </div>
+                    <div>
+                        <div class="flex items-center justify-between mb-2">
+                            <label class="text-xs font-bold text-slate-400">インクカラー</label>
+                            <span id="color-hex-b" class="text-xs font-mono text-slate-400">#EC4899</span>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2.5" id="color-presets-b">
+                            <label class="w-9 h-9 rounded-xl border-2 border-slate-700 overflow-hidden cursor-pointer relative flex items-center justify-center bg-slate-800 hover:border-white">
+                                <i data-lucide="pipette" class="w-4 h-4 text-white pointer-events-none"></i>
+                                <input type="color" id="input-color-b" class="opacity-0 absolute inset-0 w-full h-full cursor-pointer">
+                            </label>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </div>
+    </div>
+
+    <!-- モーダル1：大会追加・編集 -->
+    <div id="tournament-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-slate-900 border-2 border-slate-700 rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl space-y-4">
+            <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+                <h3 id="tournament-modal-title" class="font-black text-lg text-white">大会を追加する</h3>
+                <button type="button" id="btn-close-tournament-modal" class="text-slate-400 hover:text-white p-1 rounded-lg">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            <div id="tournament-edit-selector-wrap" class="hidden">
+                <label for="select-edit-tournament" class="block text-xs font-bold text-cyan-400 mb-1">編集する大会を選択</label>
+                <select id="select-edit-tournament" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm font-bold text-white outline-none"></select>
+            </div>
+            <div class="space-y-3">
+                <div>
+                    <label for="input-tournament-name" class="block text-xs font-bold text-slate-300 mb-1">大会名</label>
+                    <input type="text" id="input-tournament-name" class="w-full bg-slate-950 border border-slate-700 focus:border-lime-400 rounded-xl px-3.5 py-2.5 text-sm font-black text-white outline-none">
+                </div>
+                <div>
+                    <label for="input-tournament-date" class="block text-xs font-bold text-slate-300 mb-1">開催日時</label>
+                    <input type="text" id="input-tournament-date" class="w-full bg-slate-950 border border-slate-700 focus:border-lime-400 rounded-xl px-3.5 py-2.5 text-sm font-bold text-white outline-none">
+                </div>
+                <div>
+                    <label for="input-tournament-slug" class="block text-xs font-bold text-slate-300 mb-1">大会識別ID（OBSルームIDの先頭）</label>
+                    <input type="text" id="input-tournament-slug" class="w-full bg-slate-950 border border-slate-700 focus:border-indigo-400 rounded-xl px-3.5 py-2 text-sm font-mono font-bold text-indigo-300 outline-none">
+                </div>
+            </div>
+            <div class="flex items-center justify-between pt-2">
+                <button type="button" id="btn-delete-tournament" class="hidden px-3 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 border border-rose-500/30 text-xs font-bold">この大会を削除</button>
+                <div class="flex items-center gap-2 ml-auto">
+                    <button type="button" id="btn-cancel-tournament-modal" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs sm:text-sm font-bold">キャンセル</button>
+                    <button type="button" id="btn-save-tournament-modal" class="px-5 py-2 rounded-xl bg-lime-400 hover:bg-lime-300 text-slate-950 text-xs sm:text-sm font-black">保存する</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- モーダル2：対戦表をつくる -->
+    <div id="create-bracket-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-slate-900 border-2 border-slate-700 rounded-3xl max-w-2xl w-full p-5 sm:p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+            <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+                <div class="flex items-center gap-2">
+                    <i data-lucide="grid" class="w-5 h-5 text-lime-400"></i>
+                    <h3 class="font-black text-lg text-white">対戦表をつくる</h3>
+                </div>
+                <button type="button" id="btn-close-create-bracket" class="text-slate-400 hover:text-white p-1 rounded-lg">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            <div class="space-y-4">
+                <div>
+                    <label for="input-bracket-teams" class="block text-xs font-bold text-slate-300 mb-1">出場チーム一覧（1行に1チーム。「チーム名 : メンバー1, メンバー2, ...」も可）</label>
+                    <textarea id="input-bracket-teams" rows="6" class="w-full bg-slate-950 border border-slate-700 focus:border-lime-400 rounded-xl p-3 text-xs sm:text-sm text-white outline-none leading-relaxed"></textarea>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label for="select-yosen-block-count" class="block text-xs font-bold text-slate-300 mb-1">予選ブロック数</label>
+                        <select id="select-yosen-block-count" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs sm:text-sm font-bold text-white outline-none">
+                            <option value="0">予選なし</option>
+                            <option value="1">1ブロック</option>
+                            <option value="2">2ブロック</option>
+                            <option value="3" selected>3ブロック</option>
+                            <option value="4">4ブロック</option>
+                            <option value="6">6ブロック</option>
+                            <option value="8">8ブロック</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="select-yosen-advance-count" class="block text-xs font-bold text-amber-300 mb-1">予選1ブロックの本戦進出チーム数</label>
+                        <select id="select-yosen-advance-count" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs sm:text-sm font-bold text-white outline-none">
+                            <option value="1">各ブロック上位 1チーム</option>
+                            <option value="2" selected>各ブロック上位 2チーム</option>
+                            <option value="3">各ブロック上位 3チーム</option>
+                            <option value="4">各ブロック上位 4チーム</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label for="select-honsen-team-count" class="block text-xs font-bold text-cyan-300 mb-1">本戦トーナメント出場チーム数</label>
+                        <select id="select-honsen-team-count" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs sm:text-sm font-bold text-white outline-none">
+                            <option value="auto" selected>予選進出数から自動計算</option>
+                            <option value="2">2チーム制</option>
+                            <option value="4">4チーム制</option>
+                            <option value="6">6チーム制</option>
+                            <option value="8">8チーム制</option>
+                            <option value="12">12チーム制</option>
+                            <option value="16">16チーム制</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="select-bracket-shuffle" class="block text-xs font-bold text-slate-300 mb-1">チーム振り分け順</label>
+                        <select id="select-bracket-shuffle" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs sm:text-sm font-bold text-white outline-none">
+                            <option value="order" selected>上から順番に振り分け</option>
+                            <option value="shuffle">ランダムシャッフル</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+            <div class="flex items-center justify-end gap-2 pt-2">
+                <button type="button" id="btn-cancel-create-bracket" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs sm:text-sm font-bold">キャンセル</button>
+                <button type="button" id="btn-exec-create-bracket" class="px-5 py-2.5 rounded-xl bg-lime-400 hover:bg-lime-300 text-slate-950 text-xs sm:text-sm font-black">この内容で対戦表を作成</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- モーダル3：更新する（対戦表） -->
+    <div id="update-bracket-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-slate-900 border-2 border-slate-700 rounded-3xl max-w-3xl w-full p-5 sm:p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+            <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+                <div class="flex items-center gap-2">
+                    <i data-lucide="refresh-cw" class="w-5 h-5 text-amber-400"></i>
+                    <h3 class="font-black text-lg text-white">更新する（対戦表の詳細編集）</h3>
+                </div>
+                <button type="button" id="btn-close-update-bracket" class="text-slate-400 hover:text-white p-1 rounded-lg">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            <div class="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                <div>
+                    <label for="update-advance-per-block" class="block text-[11px] font-bold text-amber-300 mb-1">予選1ブロックの本戦進出数</label>
+                    <select id="update-advance-per-block" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-white outline-none">
+                        <option value="1">各ブロック上位 1チーム</option>
+                        <option value="2">各ブロック上位 2チーム</option>
+                        <option value="3">各ブロック上位 3チーム</option>
+                        <option value="4">各ブロック上位 4チーム</option>
+                    </select>
+                </div>
+                <div>
+                    <label for="update-honsen-size" class="block text-[11px] font-bold text-cyan-300 mb-1">本戦出場チーム数</label>
+                    <select id="update-honsen-size" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-white outline-none">
+                        <option value="2">2チーム制</option>
+                        <option value="4">4チーム制</option>
+                        <option value="6">6チーム制</option>
+                        <option value="8">8チーム制</option>
+                        <option value="12">12チーム制</option>
+                        <option value="16">16チーム制</option>
+                    </select>
+                </div>
+                <button type="button" id="btn-rebuild-honsen-size" class="px-3 py-2 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/40 text-xs font-black">本戦枠数を再構築</button>
+            </div>
+            <div id="update-bracket-form-body" class="space-y-4"></div>
+            <div class="flex items-center justify-end gap-2 pt-3 border-t border-slate-800">
+                <button type="button" id="btn-cancel-update-bracket" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs sm:text-sm font-bold">キャンセル</button>
+                <button type="button" id="btn-save-update-bracket" class="px-5 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs sm:text-sm font-black">対戦表を更新する</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- モーダル4：試合クリック時の選択＆結果編集 -->
+    <div id="match-action-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-slate-900 border-2 border-slate-700 rounded-3xl max-w-xl w-full p-5 sm:p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+            <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+                <div>
+                    <span id="action-modal-badge" class="text-[11px] font-black px-2 py-0.5 rounded bg-lime-400/20 text-lime-300 border border-lime-400/30">試合メニュー</span>
+                    <h3 id="action-modal-title" class="font-black text-lg text-white mt-1">試合詳細</h3>
+                </div>
+                <button type="button" id="btn-close-action-modal" class="text-slate-400 hover:text-white p-1 rounded-lg">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <div class="p-4 rounded-2xl bg-gradient-to-r from-indigo-950/80 to-slate-950 border border-indigo-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                    <p class="font-black text-sm text-white flex items-center gap-1.5">
+                        <i data-lucide="monitor-play" class="w-4 h-4 text-lime-400"></i>
+                        <span>OBS管理ページを開く</span>
+                    </p>
+                    <p id="action-modal-room-hint" class="text-[11px] font-mono text-indigo-300 mt-0.5">ルームID: -</p>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                    <button type="button" id="btn-toggle-spectate-from-action" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-indigo-200 border border-indigo-400/40 font-bold text-xs">観戦追加</button>
+                    <button type="button" id="btn-action-open-obs" class="px-4 py-2 rounded-xl bg-lime-400 hover:bg-lime-300 text-slate-950 font-black text-xs sm:text-sm">OBS管理画面へ →</button>
+                </div>
+            </div>
+
+            <div class="space-y-3">
+                <h4 class="text-xs font-black uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
+                    <i data-lucide="edit" class="w-4 h-4"></i>
+                    <span>試合結果を直接編集する</span>
+                </h4>
+                <div id="action-modal-results-body" class="space-y-2.5"></div>
+            </div>
+
+            <div class="flex items-center justify-end gap-2 pt-3 border-t border-slate-800">
+                <button type="button" id="btn-cancel-action-modal" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs sm:text-sm font-bold">閉じる</button>
+                <button type="button" id="btn-save-action-results" class="px-5 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs sm:text-sm font-black">結果を保存して反映</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- モーダル5：クラウド同期＆Discordログイン設定 -->
+    <div id="cloud-config-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-xl w-full p-5 sm:p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+            <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+                <div class="flex items-center gap-2">
+                    <i data-lucide="cloud" class="w-5 h-5 text-lime-400"></i>
+                    <h3 class="font-black text-base sm:text-lg text-white">クラウド同期 ＆ Discordログイン設定</h3>
+                </div>
+                <button type="button" id="btn-close-cloud-modal" class="text-slate-400 hover:text-white p-1 rounded-lg">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            <div class="p-3.5 rounded-2xl bg-indigo-950/40 border border-indigo-500/40 space-y-3">
+                <div class="flex items-center justify-between gap-2">
+                    <label for="input-discord-auth-enabled" class="text-xs font-black text-indigo-200 flex items-center gap-1.5 cursor-pointer">
+                        <input type="checkbox" id="input-discord-auth-enabled" class="w-4 h-4 accent-lime-400">
+                        <span>管理画面でDiscordログインを必須にする</span>
+                    </label>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                        <label for="input-discord-client-id" class="block text-[11px] font-bold text-slate-300 mb-1">Discord OAuth2 Client ID</label>
+                        <input type="text" id="input-discord-client-id" class="w-full bg-slate-950 border border-slate-700 focus:border-indigo-400 rounded-xl px-3 py-1.5 text-xs font-mono text-white outline-none">
+                    </div>
+                    <div>
+                        <label for="input-discord-redirect-uri" class="block text-[11px] font-bold text-slate-300 mb-1">リダイレクト先URL（空欄なら現在のURL）</label>
+                        <input type="text" id="input-discord-redirect-uri" class="w-full bg-slate-950 border border-slate-700 focus:border-indigo-400 rounded-xl px-3 py-1.5 text-xs font-mono text-white outline-none">
+                    </div>
+                </div>
+                <div>
+                    <label for="input-discord-allowed-ids" class="block text-[11px] font-bold text-amber-300 mb-1">許可するDiscordユーザーID</label>
+                    <textarea id="input-discord-allowed-ids" rows="2" class="w-full bg-slate-950 border border-slate-700 focus:border-amber-400 rounded-xl p-2 text-xs font-mono text-amber-200 outline-none"></textarea>
+                </div>
+            </div>
+            <p class="text-xs text-slate-300 bg-slate-950 p-3 rounded-xl border border-slate-800 leading-relaxed">
+                Firebase（Firestore）のウェブアプリ設定（JSON）を貼り付けると、ChromeとOBS間および視聴者画面へリアルタイム同期されます。
+            </p>
+            <textarea id="input-custom-firebase-config" rows="5" class="w-full bg-slate-950 border border-slate-700 focus:border-lime-400 rounded-xl p-3 font-mono text-xs text-lime-300 outline-none"></textarea>
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-2">
+                <button type="button" id="btn-clear-firebase-config" class="px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 text-xs font-bold">設定をクリア</button>
+                <div class="flex items-center gap-2">
+                    <button type="button" id="btn-cancel-cloud-modal" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs sm:text-sm font-bold">キャンセル</button>
+                    <button type="button" id="btn-save-firebase-config" class="px-5 py-2 rounded-xl bg-lime-400 hover:bg-lime-300 text-slate-950 text-xs sm:text-sm font-black">保存して同期開始</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- モーダル6：観戦設定モーダル -->
+    <div id="spectate-config-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-slate-900 border-2 border-indigo-500/50 rounded-3xl max-w-2xl w-full p-5 sm:p-6 shadow-2xl space-y-4 max-h-[88vh] overflow-y-auto">
+            <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+                <div class="flex items-center gap-2">
+                    <i data-lucide="tv" class="w-5 h-5 text-lime-400"></i>
+                    <div>
+                        <h3 class="font-black text-lg text-white">観戦マッチ設定</h3>
+                        <p class="text-[11px] text-slate-400">OBS管理ページの「観戦マッチ切替」に表示する試合を選びます</p>
+                    </div>
+                </div>
+                <button type="button" id="btn-close-spectate-modal" class="text-slate-400 hover:text-white p-1 rounded-lg">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            <div id="spectate-candidates-list" class="space-y-2"></div>
+            <div class="flex justify-end pt-3 border-t border-slate-800">
+                <button type="button" id="btn-done-spectate-modal" class="px-5 py-2.5 rounded-xl bg-lime-400 hover:bg-lime-300 text-slate-950 text-xs sm:text-sm font-black">完了して閉じる</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- モーダル7：視聴者向け対戦表共有URLモーダル -->
+    <div id="share-bracket-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-slate-900 border-2 border-cyan-500/50 rounded-3xl max-w-xl w-full p-5 sm:p-6 shadow-2xl space-y-4">
+            <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+                <div class="flex items-center gap-2">
+                    <i data-lucide="share-2" class="w-5 h-5 text-cyan-400"></i>
+                    <div>
+                        <h3 class="font-black text-lg text-white">視聴者向け 対戦表共有URL</h3>
+                        <p class="text-[11px] text-slate-400">閲覧専用の対戦表リンクを発行して配信チャットや概要欄で共有できます</p>
+                    </div>
+                </div>
+                <button type="button" id="btn-close-share-modal" class="text-slate-400 hover:text-white p-1 rounded-lg">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            <div class="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-2">
+                <div class="space-y-1">
+                    <label for="input-share-https-base-url" class="block text-[11px] font-bold text-slate-300">公開ベースURL（任意）</label>
+                    <input type="text" id="input-share-https-base-url" placeholder="例: https://your-site.netlify.app/SplaScore.html" class="w-full bg-slate-900 border border-slate-700 focus:border-cyan-400 rounded-xl px-3 py-1.5 text-xs font-mono text-white outline-none">
+                </div>
+                <div class="flex items-center justify-between gap-2 pt-1">
+                    <span class="text-xs font-black text-cyan-300">閲覧専用URL</span>
+                    <span id="share-mode-sync-badge" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-800 text-slate-300">スナップショット共有</span>
+                </div>
+                <div class="flex gap-2">
+                    <input type="text" id="input-share-bracket-url" readonly class="w-full min-w-0 bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs font-mono text-cyan-300 outline-none select-all">
+                    <button type="button" id="btn-copy-share-bracket-url" class="px-4 py-2 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-black text-xs sm:text-sm shrink-0 flex items-center gap-1.5">
+                        <i data-lucide="copy" class="w-4 h-4"></i>
+                        <span>コピー</span>
+                    </button>
+                </div>
+                <p id="share-local-file-warning" class="hidden text-[11px] text-amber-300 font-bold leading-relaxed pt-1">
+                    ※ 現在ローカルファイル（file://）で開いています。スマホや別端末から開く場合は、Web公開URL（https://...）をご利用ください。
+                </p>
+            </div>
+            <div class="flex items-center justify-between gap-2 pt-2">
+                <button type="button" id="btn-preview-viewer-tab" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 text-xs font-bold flex items-center gap-1.5">
+                    <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
+                    <span>視聴者画面を別タブで確認</span>
+                </button>
+                <button type="button" id="btn-done-share-modal" class="px-5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs sm:text-sm font-bold">閉じる</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- モーダル8：視聴者向け予選ブロック詳細 -->
+    <div id="viewer-block-detail-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-slate-900 border-2 border-slate-700 rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl space-y-4 max-h-[85vh] overflow-y-auto">
+            <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+                <div>
+                    <span class="text-[11px] font-black px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">予選リーグ対戦結果</span>
+                    <h3 id="viewer-block-modal-title" class="font-black text-lg text-white mt-1">Aブロック</h3>
+                </div>
+                <button type="button" id="btn-close-viewer-block-modal" class="text-slate-400 hover:text-white p-1 rounded-lg">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            <div id="viewer-block-modal-body" class="space-y-2"></div>
+            <div class="flex justify-end pt-2">
+                <button type="button" id="btn-done-viewer-block-modal" class="px-5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs sm:text-sm font-bold">閉じる</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- トースト通知 -->
+    <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+    <script type="module">
+        import { initializeApp, getApps } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        const DEFAULT_DISCORD_CLIENT_ID = '1580443511252062291';
+        const DEFAULT_DISCORD_ALLOWED_ID = '1347352505478287504';
+
+        const urlParams = new URLSearchParams(window.location.search);
+        const isObsMode = urlParams.get('mode') === 'obs';
+        const isViewerMode = urlParams.get('mode') === 'viewer';
+        const CUSTOM_FB_STORAGE_KEY = 'splascore_custom_firebase_config_v1';
+        const TOURNAMENTS_STORAGE_KEY = 'splascore_tournaments_v3';
+        const SHARE_BASE_URL_STORAGE_KEY = 'splascore_share_https_base_url_v1';
+        const DISCORD_AUTH_CONFIG_KEY = 'splascore_discord_auth_config_v1';
+        const DISCORD_SESSION_KEY = 'splascore_discord_session_v1';
+        const DISCORD_OAUTH_STATE_KEY = 'splascore_discord_oauth_state_v1';
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'splascore-overlay-v1';
+
+        const INK_COLORS = [
+            { name: 'ロイヤルブルー', hex: '#0047AB' },
+            { name: 'スプライエロー', hex: '#FACC15' },
+            { name: 'ネオンピンク', hex: '#EC4899' },
+            { name: 'ライムグリーン', hex: '#84CC16' },
+            { name: 'ブライトオレンジ', hex: '#F97316' },
+            { name: 'ターコイズ', hex: '#06B6D4' },
+            { name: 'ディープパープル', hex: '#8B5CF6' },
+            { name: 'クリムゾンレッド', hex: '#EF4444' }
+        ];
+
+        const DEFAULT_OBS_STATE = {
+            layout: 'horizontal',
+            showMembers: true,
+            phase: '予選',
+            phaseColor: '#0047AB',
+            targetWins: 2,
+            teamA: { name: 'チーム1', members: 'メンバー1\nメンバー2\nメンバー3\nメンバー4', score: 0, color: '#0047AB' },
+            teamB: { name: 'チーム2', members: 'メンバー1\nメンバー2\nメンバー3\nメンバー4', score: 0, color: '#EC4899' },
+            updatedAt: Date.now()
+        };
+
+        function sanitizeRoomId(raw) {
+            const cleaned = String(raw || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
+            return cleaned || 'cup1-yosen-1-1';
+        }
+
+        function sanitizeSlug(raw, fallback = 'cup1') {
+            const cleaned = String(raw || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+            return cleaned || fallback;
+        }
+
+        function escapeHtml(str) {
+            return String(str ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function adjustHexColor(hex, amount) {
+            let clean = String(hex || '#0047AB').replace('#', '');
+            if (clean.length === 3) clean = clean.split('').map(c => c + c).join('');
+            const num = parseInt(clean, 16);
+            if (Number.isNaN(num)) return '#0047AB';
+            const r = Math.min(255, Math.max(0, ((num >> 16) & 0xff) + amount));
+            const g = Math.min(255, Math.max(0, ((num >> 8) & 0xff) + amount));
+            const b = Math.min(255, Math.max(0, (num & 0xff) + amount));
+            return `#${((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1).toUpperCase()}`;
+        }
+
+        function parseMembersList(raw) {
+            return String(raw || '')
+                .split(/[\n,、\s　]+/)
+                .map(s => s.trim())
+                .filter(Boolean)
+                .slice(0, 4);
+        }
+
+        function showToast(message, type = 'success') {
+            const container = document.getElementById('toast-container');
+            if (!container) return;
+            const el = document.createElement('div');
+            el.className = `pointer-events-auto px-4 py-2.5 rounded-xl border shadow-xl text-xs sm:text-sm font-bold transition-all duration-300 ${
+                type === 'error' ? 'bg-rose-600 border-rose-400 text-white' : 'bg-slate-900 border-lime-400 text-white'
+            }`;
+            el.textContent = message;
+            container.appendChild(el);
+            setTimeout(() => {
+                el.style.opacity = '0';
+                setTimeout(() => el.remove(), 250);
+            }, 2400);
+        }
+
+        function buildYosenRoomId(slug, blockNum, poolNum) {
+            return `${sanitizeSlug(slug, 'cup1')}-yosen-${blockNum}-${poolNum}`;
+        }
+
+        function buildHonsenRoomId(slug, roundNum, matchNum) {
+            return `${sanitizeSlug(slug, 'cup1')}-honsen-r${roundNum}-${matchNum}`;
+        }
+
+        function buildYosenMatchesForTeams(slug, blockNum, teams, targetWins = 2) {
+            const matches = [];
+            let poolNumber = 1;
+            for (let i = 0; i < teams.length; i++) {
+                for (let j = i + 1; j < teams.length; j++) {
+                    matches.push({
+                        id: `ym-${blockNum}-${poolNumber}-${Math.random().toString(36).slice(2, 6)}`,
+                        poolNumber,
+                        roomId: buildYosenRoomId(slug, blockNum, poolNumber),
+                        teamA: teams[i],
+                        teamB: teams[j],
+                        scoreA: 0,
+                        scoreB: 0,
+                        targetWins
+                    });
+                    poolNumber++;
+                }
+            }
+            return matches;
+        }
+
+        function getNextPowerOfTwo(n) {
+            let p = 2;
+            while (p < n) p *= 2;
+            return p;
+        }
+
+        function getRoundLabel(roundIdx0Based, totalRounds) {
+            const remaining = totalRounds - roundIdx0Based;
+            if (remaining === 1) return '決勝';
+            if (remaining === 2) return '準決勝';
+            if (remaining === 3) return '準々決勝';
+            return `${roundIdx0Based + 1}回戦`;
+        }
+
+        function propagateHonsenWinners(rounds) {
+            if (!Array.isArray(rounds)) return;
+            for (let r = 0; r < rounds.length - 1; r++) {
+                const currentMatches = rounds[r].matches || [];
+                const nextMatches = rounds[r + 1].matches || [];
+                currentMatches.forEach((m, idx) => {
+                    const nextMatch = nextMatches[Math.floor(idx / 2)];
+                    if (!nextMatch) return;
+                    if (m.winner) {
+                        if (idx % 2 === 0) nextMatch.teamA = m.winner;
+                        else nextMatch.teamB = m.winner;
+                    }
+                });
+            }
+        }
+
+        function buildHonsenRounds(slug, teamCount, initialTeams = [], targetWins = 2) {
+            const validCount = Math.max(2, Math.min(32, Number(teamCount) || 4));
+            const bracketSlots = getNextPowerOfTwo(validCount);
+            const totalRounds = Math.log2(bracketSlots);
+            const byeCount = bracketSlots - validCount;
+            const totalR1Matches = bracketSlots / 2;
+
+            const slots = [];
+            let cursor = 0;
+            for (let m = 0; m < totalR1Matches; m++) {
+                const nameA = initialTeams[cursor] !== undefined ? initialTeams[cursor] : `予選通過${cursor + 1}`;
+                cursor++;
+                slots.push(nameA);
+
+                if (m >= totalR1Matches - byeCount) {
+                    slots.push('BYE');
+                } else {
+                    const nameB = initialTeams[cursor] !== undefined ? initialTeams[cursor] : `予選通過${cursor + 1}`;
+                    cursor++;
+                    slots.push(nameB);
+                }
+            }
+
+            const rounds = [];
+            for (let r = 0; r < totalRounds; r++) {
+                const matchCountInRound = bracketSlots / Math.pow(2, r + 1);
+                const roundLabel = getRoundLabel(r, totalRounds);
+                const matches = [];
+                for (let m = 0; m < matchCountInRound; m++) {
+                    let teamA = '未定';
+                    let teamB = '未定';
+                    let winner = '';
+                    if (r === 0) {
+                        teamA = slots[m * 2] || '未定';
+                        teamB = slots[m * 2 + 1] || '未定';
+                        if (teamB === 'BYE') winner = teamA;
+                    }
+                    matches.push({
+                        id: `hm-${r + 1}-${m + 1}-${Math.random().toString(36).slice(2, 6)}`,
+                        roundNumber: r + 1,
+                        matchNumber: m + 1,
+                        roundLabel,
+                        roomId: buildHonsenRoomId(slug, r + 1, m + 1),
+                        teamA,
+                        teamB,
+                        scoreA: 0,
+                        scoreB: 0,
+                        targetWins: roundLabel === '決勝' ? Math.max(targetWins, 3) : targetWins,
+                        winner
+                    });
+                }
+                rounds.push({ roundNumber: r + 1, label: roundLabel, matches });
+            }
+            propagateHonsenWinners(rounds);
+            return rounds;
+        }
+
+        function createDefaultTournaments() {
+            const yosen1 = [
+                { id: 'blk-a', blockNumber: 1, name: 'Aブロック', teams: ['チーム1', 'チーム2', 'チーム3'], matches: buildYosenMatchesForTeams('cup1', 1, ['チーム1', 'チーム2', 'チーム3'], 2) },
+                { id: 'blk-b', blockNumber: 2, name: 'Bブロック', teams: ['チーム4', 'チーム5', 'チーム6'], matches: buildYosenMatchesForTeams('cup1', 2, ['チーム4', 'チーム5', 'チーム6'], 2) },
+                { id: 'blk-c', blockNumber: 3, name: 'Cブロック', teams: ['チーム7', 'チーム8', 'チーム9'], matches: buildYosenMatchesForTeams('cup1', 3, ['チーム7', 'チーム8', 'チーム9'], 2) }
+            ];
+            return [
+                {
+                    id: 't-1',
+                    slug: 'cup1',
+                    name: '大会1',
+                    dateText: '00月00日 00:00 ~',
+                    advancePerBlock: 2,
+                    honsenTeamCount: 6,
+                    spectateMatchIds: [yosen1[0].matches[0].id],
+                    teamMeta: {},
+                    yosenBlocks: yosen1,
+                    honsenRounds: buildHonsenRounds('cup1', 6, ['チーム1', 'チーム2', 'チーム4', 'チーム5', 'チーム7', 'チーム8'], 2)
+                },
+                {
+                    id: 't-2',
+                    slug: 'cup2',
+                    name: '大会2',
+                    dateText: '00月00日 00:00 ~',
+                    advancePerBlock: 2,
+                    honsenTeamCount: 4,
+                    spectateMatchIds: [],
+                    teamMeta: {},
+                    yosenBlocks: [
+                        { id: 'blk-2a', blockNumber: 1, name: 'Aブロック', teams: ['アルファ', 'ブラボー', 'チャーリー'], matches: buildYosenMatchesForTeams('cup2', 1, ['アルファ', 'ブラボー', 'チャーリー'], 2) },
+                        { id: 'blk-2b', blockNumber: 2, name: 'Bブロック', teams: ['デルタ', 'エコー', 'フォックストロット'], matches: buildYosenMatchesForTeams('cup2', 2, ['デルタ', 'エコー', 'フォックストロット'], 2) }
+                    ],
+                    honsenRounds: buildHonsenRounds('cup2', 4, ['アルファ', 'ブラボー', 'デルタ', 'エコー'], 2)
+                }
+            ];
+        }
+
+        function loadTournaments() {
+            if (isViewerMode) {
+                try {
+                    const hash = window.location.hash || '';
+                    if (hash.startsWith('#bracket=')) {
+                        const parsed = JSON.parse(decodeURIComponent(hash.slice(9)));
+                        if (parsed && parsed.name) return [parsed];
+                    }
+                    const dataParam = urlParams.get('data');
+                    if (dataParam) {
+                        const parsed = JSON.parse(decodeURIComponent(dataParam));
+                        if (parsed && parsed.name) return [parsed];
+                    }
+                } catch (e) {}
+            }
+            try {
+                const raw = localStorage.getItem(TOURNAMENTS_STORAGE_KEY);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+                }
+            } catch (e) {}
+            return createDefaultTournaments();
+        }
+
+        let tournaments = loadTournaments();
+        let activeTournamentId = urlParams.get('tid') || tournaments[0]?.id || 't-1';
+        let activeObsContext = null;
+        let db = null;
+        let unsubscribeRoomSnapshot = null;
+        let unsubscribeTournamentSnapshot = null;
+        let broadcastChannel = null;
+        let isLocalWriteInProgress = false;
+
+        function getActiveTournament() {
+            return tournaments.find(t => t.id === activeTournamentId) || tournaments[0];
+        }
+
+        function syncActiveTournamentToCloud() {
+            if (!db || isViewerMode || isObsMode) return;
+            const t = getActiveTournament();
+            if (!t) return;
+            setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'tournaments', t.id), { ...t, updatedAt: Date.now() }, { merge: true }).catch(() => {});
+        }
+
+        function saveTournaments() {
+            if (isViewerMode) return;
+            try {
+                localStorage.setItem(TOURNAMENTS_STORAGE_KEY, JSON.stringify(tournaments));
+            } catch (e) {}
+            syncActiveTournamentToCloud();
+        }
+
+        function computeBlockStandings(block) {
+            const stats = {};
+            (block.teams || []).forEach((t, idx) => {
+                stats[t] = { name: t, wins: 0, losses: 0, diff: 0, seedOrder: idx };
+            });
+            (block.matches || []).forEach(m => {
+                const a = stats[m.teamA];
+                const b = stats[m.teamB];
+                if (!a || !b) return;
+                const sA = Number(m.scoreA) || 0;
+                const sB = Number(m.scoreB) || 0;
+                const target = Number(m.targetWins) || 2;
+                a.diff += (sA - sB);
+                b.diff += (sB - sA);
+                if (sA >= target && sA > sB) {
+                    a.wins++;
+                    b.losses++;
+                } else if (sB >= target && sB > sA) {
+                    b.wins++;
+                    a.losses++;
+                }
+            });
+            return Object.values(stats).sort((x, y) => y.wins - x.wins || y.diff - x.diff || x.seedOrder - y.seedOrder);
+        }
+
+        function getQualifiedTeamsFromYosen(tournament) {
+            const advanceCount = Math.max(1, Number(tournament.advancePerBlock) || 2);
+            const qualified = [];
+            (tournament.yosenBlocks || []).forEach(block => {
+                computeBlockStandings(block).slice(0, advanceCount).forEach(st => qualified.push(st.name));
+            });
+            return qualified;
+        }
+
+        function getAllMatchEntries(tournament) {
+            const list = [];
+            (tournament.yosenBlocks || []).forEach((block, bIdx) => {
+                const bNum = block.blockNumber || (bIdx + 1);
+                (block.matches || []).forEach(m => {
+                    list.push({
+                        type: 'yosen',
+                        matchId: m.id,
+                        blockId: block.id,
+                        shortLabel: `${block.name} #${m.poolNumber}`,
+                        fullLabel: `予選 ${block.name} 第${m.poolNumber}試合`,
+                        roomId: m.roomId || buildYosenRoomId(tournament.slug, bNum, m.poolNumber),
+                        teamA: m.teamA,
+                        teamB: m.teamB,
+                        scoreA: Number(m.scoreA) || 0,
+                        scoreB: Number(m.scoreB) || 0,
+                        targetWins: Number(m.targetWins) || 2
+                    });
+                });
+            });
+            (tournament.honsenRounds || []).forEach((round, rIdx) => {
+                (round.matches || []).forEach((m, mIdx) => {
+                    if (m.teamB === 'BYE') return;
+                    list.push({
+                        type: 'honsen',
+                        matchId: m.id,
+                        roundIdx: rIdx,
+                        matchIdx: mIdx,
+                        shortLabel: `${round.label} #${m.matchNumber || (mIdx + 1)}`,
+                        fullLabel: `本戦 ${round.label} 第${m.matchNumber || (mIdx + 1)}試合`,
+                        roomId: m.roomId || buildHonsenRoomId(tournament.slug, rIdx + 1, mIdx + 1),
+                        teamA: m.teamA,
+                        teamB: m.teamB,
+                        scoreA: Number(m.scoreA) || 0,
+                        scoreB: Number(m.scoreB) || 0,
+                        targetWins: Number(m.targetWins) || 2
+                    });
+                });
+            });
+            return list;
+        }
+
+        function getSpectateMatchEntries(tournament) {
+            const ids = Array.isArray(tournament.spectateMatchIds) ? tournament.spectateMatchIds : [];
+            const all = getAllMatchEntries(tournament);
+            return ids.map(id => all.find(item => item.matchId === id)).filter(Boolean);
+        }
+
+        function loadFirebaseConfig() {
+            const fbParam = urlParams.get('fb');
+            if (fbParam) {
+                try {
+                    const p = JSON.parse(decodeURIComponent(fbParam));
+                    if (p && p.apiKey && p.projectId) return p;
+                } catch (e) {}
+            }
+            try {
+                const raw = localStorage.getItem(CUSTOM_FB_STORAGE_KEY);
+                if (raw) {
+                    const p = JSON.parse(raw);
+                    if (p && p.apiKey && p.projectId) return p;
+                }
+            } catch (e) {}
+            return null;
+        }
+
+        function loadDiscordAuthConfig() {
+            try {
+                const raw = localStorage.getItem(DISCORD_AUTH_CONFIG_KEY);
+                if (raw) {
+                    const p = JSON.parse(raw);
+                    return {
+                        enabled: p.enabled !== undefined ? Boolean(p.enabled) : true,
+                        clientId: String(p.clientId || DEFAULT_DISCORD_CLIENT_ID).trim(),
+                        redirectUri: String(p.redirectUri || '').trim(),
+                        allowedUserIds: String(p.allowedUserIds || DEFAULT_DISCORD_ALLOWED_ID).trim()
+                    };
+                }
+            } catch (e) {}
+            return {
+                enabled: true,
+                clientId: DEFAULT_DISCORD_CLIENT_ID,
+                redirectUri: '',
+                allowedUserIds: DEFAULT_DISCORD_ALLOWED_ID
+            };
+        }
+
+        function saveDiscordAuthConfig(cfg) {
+            try {
+                localStorage.setItem(DISCORD_AUTH_CONFIG_KEY, JSON.stringify(cfg));
+            } catch (e) {}
+        }
+
+        function refreshLoginScreenLabels(cfg) {
+            const cEl = document.getElementById('login-display-client-id');
+            const aEl = document.getElementById('login-display-allowed-id');
+            if (cEl) cEl.textContent = cfg.clientId || DEFAULT_DISCORD_CLIENT_ID;
+            if (aEl) aEl.textContent = cfg.allowedUserIds || DEFAULT_DISCORD_ALLOWED_ID;
+        }
+
+        function parseAllowedDiscordIds(raw) {
+            return String(raw || '')
+                .split(/[\n,、\s　]+/)
+                .map(s => s.trim())
+                .filter(Boolean);
+        }
+
+        function getDiscordRedirectUri(cfg) {
+            const custom = String(cfg?.redirectUri || '').trim();
+            if (custom) return custom;
+            return window.location.href.split('?')[0].split('#')[0];
+        }
+
+        function showLoginFirstScreen(titleText = 'Discordでログインしてください', descText = '', errorMsg = '') {
+            const cfg = loadDiscordAuthConfig();
+            refreshLoginScreenLabels(cfg);
+            const loginScreen = document.getElementById('login-first-screen');
+            const appShell = document.getElementById('app-shell');
+            const titleEl = document.getElementById('login-screen-title');
+            const descEl = document.getElementById('login-screen-desc');
+            const errEl = document.getElementById('login-screen-error');
+            if (titleEl) titleEl.textContent = titleText;
+            if (descEl && descText) descEl.textContent = descText;
+            if (errEl) {
+                if (errorMsg) {
+                    errEl.textContent = errorMsg;
+                    errEl.classList.remove('hidden');
+                } else {
+                    errEl.textContent = '';
+                    errEl.classList.add('hidden');
+                }
+            }
+            appShell?.classList.add('hidden');
+            loginScreen?.classList.remove('hidden');
+            if (window.lucide) window.lucide.createIcons();
+        }
+
+        function enterTournamentSelectionScreen() {
+            document.getElementById('login-first-screen')?.classList.add('hidden');
+            document.getElementById('app-shell')?.classList.remove('hidden');
+            showScreen('list');
+        }
+
+        function redirectToDiscordOAuth(cfg) {
+            const clientId = String(cfg?.clientId || DEFAULT_DISCORD_CLIENT_ID).trim();
+            const stateToken = `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+            try {
+                sessionStorage.setItem(DISCORD_OAUTH_STATE_KEY, stateToken);
+            } catch (e) {}
+            const redirectUri = getDiscordRedirectUri(cfg);
+            const authUrl = new URL('https://discord.com/oauth2/authorize');
+            authUrl.searchParams.set('client_id', clientId);
+            authUrl.searchParams.set('response_type', 'token');
+            authUrl.searchParams.set('redirect_uri', redirectUri);
+            authUrl.searchParams.set('scope', 'identify');
+            authUrl.searchParams.set('state', stateToken);
+            window.location.href = authUrl.toString();
+        }
+
+        function updateDiscordUserChip(sessionUser) {
+            const chip = document.getElementById('discord-user-chip');
+            const label = document.getElementById('discord-user-label');
+            if (!chip || !label) return;
+            if (sessionUser && sessionUser.id) {
+                const displayName = sessionUser.global_name || sessionUser.username || sessionUser.id;
+                label.textContent = `${displayName} (${sessionUser.id})`;
+                chip.classList.remove('hidden');
+                chip.classList.add('flex');
+            } else {
+                chip.classList.add('hidden');
+                chip.classList.remove('flex');
+            }
+        }
+
+        async function verifyDiscordAccessIfRequired() {
+            if (isObsMode || isViewerMode) return true;
+            const cfg = loadDiscordAuthConfig();
+            refreshLoginScreenLabels(cfg);
+            if (!cfg.enabled) {
+                updateDiscordUserChip(null);
+                enterTournamentSelectionScreen();
+                return true;
+            }
+
+            const allowedIds = parseAllowedDiscordIds(cfg.allowedUserIds);
+            const rawHash = window.location.hash || '';
+            if (rawHash.startsWith('#') && rawHash.includes('access_token=')) {
+                const hashParams = new URLSearchParams(rawHash.slice(1));
+                const token = hashParams.get('access_token');
+                const returnedState = hashParams.get('state');
+                let savedState = '';
+                try {
+                    savedState = sessionStorage.getItem(DISCORD_OAUTH_STATE_KEY) || '';
+                    sessionStorage.removeItem(DISCORD_OAUTH_STATE_KEY);
+                } catch (e) {}
+
+                if (token && (!savedState || returnedState === savedState)) {
+                    try {
+                        const res = await fetch('https://discord.com/api/users/@me', {
+                            headers: { Authorization: `Bearer ${token}` }
+                        });
+                        if (!res.ok) throw new Error('Discordユーザー情報の取得に失敗しました');
+                        const profile = await res.json();
+                        const userId = String(profile.id || '');
+                        if (allowedIds.length > 0 && !allowedIds.includes(userId)) {
+                            try { sessionStorage.removeItem(DISCORD_SESSION_KEY); } catch (e) {}
+                            updateDiscordUserChip(null);
+                            showLoginFirstScreen(
+                                'ログインできません',
+                                '許可されたDiscordアカウントでログインしてください。',
+                                `ログインしたDiscord ID（${userId}）は許可されたID（${allowedIds.join(', ')}）と一致しません。`
+                            );
+                            return false;
+                        }
+                        const sessionObj = {
+                            id: userId,
+                            username: profile.username || '',
+                            global_name: profile.global_name || '',
+                            verifiedAt: Date.now()
+                        };
+                        try {
+                            sessionStorage.setItem(DISCORD_SESSION_KEY, JSON.stringify(sessionObj));
+                            window.history.replaceState({}, '', `${window.location.pathname}${window.location.search}`);
+                        } catch (e) {}
+                        updateDiscordUserChip(sessionObj);
+                        enterTournamentSelectionScreen();
+                        return true;
+                    } catch (err) {
+                        showLoginFirstScreen(
+                            'Discordでログインしてください',
+                            'Discord公式認証ページへ移動してログインしてください。',
+                            err.message || '認証処理中にエラーが発生しました。'
+                        );
+                        return false;
+                    }
+                }
+            }
+
+            let existingSession = null;
+            try {
+                const cached = sessionStorage.getItem(DISCORD_SESSION_KEY);
+                if (cached) existingSession = JSON.parse(cached);
+            } catch (e) {}
+
+            if (existingSession?.id) {
+                if (allowedIds.length > 0 && !allowedIds.includes(String(existingSession.id))) {
+                    updateDiscordUserChip(null);
+                    showLoginFirstScreen(
+                        'ログインできません',
+                        '許可されたDiscordアカウントでログインしてください。',
+                        `Discord ID: ${existingSession.id} は許可されていません。`
+                    );
+                    return false;
+                }
+                updateDiscordUserChip(existingSession);
+                enterTournamentSelectionScreen();
+                return true;
+            }
+
+            updateDiscordUserChip(null);
+            showLoginFirstScreen(
+                'Discordでログインしてください',
+                'Discord公式認証ページへ移動してログインすると、大会選択画面へ進みます。'
+            );
+            return false;
+        }
+
+        let activeFirebaseConfig = loadFirebaseConfig();
+        let currentRoomId = sanitizeRoomId(urlParams.get('room'));
+        let currentState = JSON.parse(JSON.stringify(DEFAULT_OBS_STATE));
+        let prevScoreA = 0;
+        let prevScoreB = 0;
+
+        function updateSyncStatus(status, label) {
+            const dot = document.getElementById('sync-dot');
+            const text = document.getElementById('sync-text');
+            if (!dot || !text) return;
+            text.textContent = label;
+            dot.className = 'w-2.5 h-2.5 rounded-full ' + (
+                status === 'cloud' ? 'bg-lime-400' : status === 'local' ? 'bg-cyan-400' : 'bg-amber-400 animate-pulse'
+            );
+        }
+
+        function getObsUrl() {
+            const baseUrl = window.location.href.split('?')[0].split('#')[0];
+            const fbQuery = (activeFirebaseConfig && activeFirebaseConfig.apiKey && activeFirebaseConfig.projectId)
+                ? `&fb=${encodeURIComponent(JSON.stringify(activeFirebaseConfig))}`
+                : '';
+            return `${baseUrl}?mode=obs&room=${encodeURIComponent(currentRoomId)}${fbQuery}`;
+        }
+
+        function buildViewerShareUrl(tournament, customBaseUrl = '') {
+            let rawBase = String(customBaseUrl || '').trim();
+            if (rawBase) {
+                if (!/^https?:\/\//i.test(rawBase)) {
+                    rawBase = `https://${rawBase}`;
+                }
+                rawBase = rawBase.split('?')[0].split('#')[0].replace(/\/+$/, '');
+            }
+            const baseUrl = rawBase || window.location.href.split('?')[0].split('#')[0];
+            const fbQuery = (activeFirebaseConfig && activeFirebaseConfig.apiKey && activeFirebaseConfig.projectId)
+                ? `&fb=${encodeURIComponent(JSON.stringify(activeFirebaseConfig))}`
+                : '';
+            const payload = {
+                id: tournament.id,
+                slug: tournament.slug,
+                name: tournament.name,
+                dateText: tournament.dateText,
+                advancePerBlock: tournament.advancePerBlock,
+                honsenTeamCount: tournament.honsenTeamCount,
+                spectateMatchIds: tournament.spectateMatchIds || [],
+                yosenBlocks: tournament.yosenBlocks || [],
+                honsenRounds: tournament.honsenRounds || []
+            };
+            const encodedPayload = encodeURIComponent(JSON.stringify(payload));
+            return `${baseUrl}?mode=viewer&tid=${encodeURIComponent(tournament.id)}&data=${encodedPayload}${fbQuery}#bracket=${encodedPayload}`;
+        }
+
+        function createHorizontalScoreboardMarkup(state, isPreview = false) {
+            const phaseText = escapeHtml(state.phase || '予選');
+            const targetWins = Number(state.targetWins) || 2;
+            const phaseColor = state.phaseColor || '#0047AB';
+            const phaseBack = adjustHexColor(phaseColor, 75);
+            const showMembers = state.showMembers !== false;
+            const teamA = state.teamA || DEFAULT_OBS_STATE.teamA;
+            const teamB = state.teamB || DEFAULT_OBS_STATE.teamB;
+            const colorA = teamA.color || '#0047AB';
+            const colorB = teamB.color || '#EC4899';
+            const membersA = showMembers ? parseMembersList(teamA.members) : [];
+            const membersB = showMembers ? parseMembersList(teamB.members) : [];
+            const scoreA = Number(teamA.score) || 0;
+            const scoreB = Number(teamB.score) || 0;
+
+            const containerClass = isPreview
+                ? 'relative w-full max-w-[960px] aspect-video overflow-hidden select-none rounded-xl border border-white/10 shadow-2xl'
+                : 'relative w-full h-full overflow-hidden select-none';
+            const scaleStyle = isPreview ? 'font-size: clamp(10px, 1.3vw, 15px);' : 'font-size: clamp(16px, 1.5vw, 28px);';
+
+            return `
+            <div class="${containerClass}" style="${scaleStyle}">
+                <div class="absolute top-[3.5%] left-[2%] flex items-center">
+                    <div class="relative">
+                        <div class="clip-phase-back absolute -top-[0.28em] -left-[0.35em] w-full h-full opacity-75" style="background-color: ${phaseBack};"></div>
+                        <div class="clip-phase-front relative px-[2.4em] py-[0.35em] text-white font-black tracking-wider flex items-center gap-[0.6em] shadow-lg" style="background-color: ${phaseColor};">
+                            <span class="text-[1.25em]">${phaseText}</span>
+                            <span class="text-[0.85em] opacity-90 border-l border-white/40 pl-[0.6em]">${targetWins}本先取</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="absolute bottom-[2%] left-[1.5%] flex flex-col items-start">
+                    ${membersA.length > 0 ? `
+                    <div class="mb-[0.6em] pl-[0.65em] flex flex-col items-start gap-[0.22em]">
+                        ${membersA.map(m => `<div class="px-[0.65em] py-[0.14em] rounded-[0.3em] bg-white/85 text-slate-950 font-black text-[0.98em] border-l-[0.24em] shadow" style="border-left-color: ${colorA};">${escapeHtml(m)}</div>`).join('')}
+                    </div>` : ''}
+                    <div class="relative flex items-end">
+                        <div class="relative">
+                            <div class="clip-team-left-back absolute -top-[0.32em] -left-[0.45em] w-full h-full opacity-75" style="background-color: ${adjustHexColor(colorA, 85)};"></div>
+                            <div class="clip-team-left-front relative min-w-[16em] pl-[2.6em] pr-[3.6em] py-[0.45em] text-white font-black text-center shadow-xl flex items-center justify-center gap-[0.5em]" style="background-color: ${colorA};">
+                                <span class="text-[1.45em] truncate max-w-[11em]">${escapeHtml(teamA.name || 'チーム1')}</span>
+                                ${scoreA >= targetWins ? `<span class="animate-win-badge px-[0.45em] py-[0.1em] rounded bg-amber-400 text-slate-950 font-esports text-[0.7em] font-black">WIN</span>` : ''}
+                            </div>
+                        </div>
+                        <div class="-ml-[2.1em] mb-[0.35em] z-10 w-[3.4em] h-[3.4em] rotate-45 flex items-center justify-center shadow-2xl border border-white/15" style="background-color: ${adjustHexColor(colorA, -45)};">
+                            <span data-score-target="A" class="-rotate-45 font-esports font-black text-[1.85em] text-white leading-none">${scoreA}</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="absolute bottom-[2%] right-[1.5%] flex flex-col items-end">
+                    ${membersB.length > 0 ? `
+                    <div class="mb-[0.6em] pr-[0.65em] flex flex-col items-end gap-[0.22em]">
+                        ${membersB.map(m => `<div class="px-[0.65em] py-[0.14em] rounded-[0.3em] bg-white/85 text-slate-950 font-black text-[0.98em] border-r-[0.24em] shadow" style="border-right-color: ${colorB};">${escapeHtml(m)}</div>`).join('')}
+                    </div>` : ''}
+                    <div class="relative flex items-end">
+                        <div class="-mr-[2.1em] mb-[0.35em] z-10 w-[3.4em] h-[3.4em] rotate-45 flex items-center justify-center shadow-2xl border border-white/15" style="background-color: ${adjustHexColor(colorB, -45)};">
+                            <span data-score-target="B" class="-rotate-45 font-esports font-black text-[1.85em] text-white leading-none">${scoreB}</span>
+                        </div>
+                        <div class="relative">
+                            <div class="clip-team-right-back absolute -top-[0.32em] -right-[0.45em] w-full h-full opacity-75" style="background-color: ${adjustHexColor(colorB, 85)};"></div>
+                            <div class="clip-team-right-front relative min-w-[16em] pl-[3.6em] pr-[2.6em] py-[0.45em] text-white font-black text-center shadow-xl flex items-center justify-center gap-[0.5em]" style="background-color: ${colorB};">
+                                ${scoreB >= targetWins ? `<span class="animate-win-badge px-[0.45em] py-[0.1em] rounded bg-amber-400 text-slate-950 font-esports text-[0.7em] font-black">WIN</span>` : ''}
+                                <span class="text-[1.45em] truncate max-w-[11em]">${escapeHtml(teamB.name || 'チーム2')}</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>`;
+        }
+
+        function createVerticalScoreboardMarkup(state, isPreview = false) {
+            const phaseText = escapeHtml(state.phase || '予選');
+            const targetWins = Number(state.targetWins) || 2;
+            const phaseColor = state.phaseColor || '#0047AB';
+            const showMembers = state.showMembers !== false;
+            const teamA = state.teamA || DEFAULT_OBS_STATE.teamA;
+            const teamB = state.teamB || DEFAULT_OBS_STATE.teamB;
+            const colorA = teamA.color || '#FACC15';
+            const colorB = teamB.color || '#2563EB';
+            const membersA = showMembers ? parseMembersList(teamA.members) : [];
+            const membersB = showMembers ? parseMembersList(teamB.members) : [];
+            const scoreA = Number(teamA.score) || 0;
+            const scoreB = Number(teamB.score) || 0;
+
+            const wrapperClass = isPreview
+                ? 'relative w-full max-w-[960px] aspect-video overflow-hidden select-none rounded-xl border border-white/10 shadow-2xl'
+                : 'relative w-full h-full overflow-hidden select-none';
+            const scaleStyle = isPreview ? 'font-size: clamp(10px, 1.3vw, 15px);' : 'font-size: clamp(16px, 1.5vw, 28px);';
+
+            return `
+            <div class="${wrapperClass}" style="${scaleStyle}">
+                <div class="absolute top-[2.5%] left-[1.5%] w-[16.5em] max-w-[34%] rounded-lg overflow-hidden shadow-2xl border border-white/15 bg-slate-950/95">
+                    <div class="flex items-stretch border-b border-white/10">
+                        <div class="w-[0.35em] shrink-0" style="background-color: ${colorA};"></div>
+                        <div class="flex-1 px-[0.7em] py-[0.32em] flex items-center justify-between gap-[0.4em] min-w-0">
+                            <span class="font-black text-[0.95em] text-white truncate">${escapeHtml(teamA.name || 'チーム1')}</span>
+                            <span data-score-target="A" class="font-esports font-black text-[1.2em] text-white">${scoreA}</span>
+                        </div>
+                    </div>
+                    <div class="flex items-stretch border-b border-white/10">
+                        <div class="w-[0.35em] shrink-0" style="background-color: ${colorB};"></div>
+                        <div class="flex-1 px-[0.7em] py-[0.32em] flex items-center justify-between gap-[0.4em] min-w-0">
+                            <span class="font-black text-[0.95em] text-white truncate">${escapeHtml(teamB.name || 'チーム2')}</span>
+                            <span data-score-target="B" class="font-esports font-black text-[1.2em] text-white">${scoreB}</span>
+                        </div>
+                    </div>
+                    <div class="px-[0.7em] py-[0.28em] flex items-center justify-between text-white font-black text-[0.68em]" style="background-color: ${phaseColor};">
+                        <span>${phaseText}</span>
+                        <span>${targetWins}本先取</span>
+                    </div>
+                </div>
+
+                ${membersA.length > 0 ? `
+                <div class="absolute bottom-[2.5%] left-[2%] flex flex-col items-start gap-[0.22em]">
+                    ${membersA.map(m => `<div class="px-[0.65em] py-[0.14em] rounded-[0.3em] bg-white/85 text-slate-950 font-black text-[0.98em] border-l-[0.24em] shadow" style="border-left-color: ${colorA};">${escapeHtml(m)}</div>`).join('')}
+                </div>` : ''}
+
+                ${membersB.length > 0 ? `
+                <div class="absolute bottom-[2.5%] right-[2%] flex flex-col items-end gap-[0.22em]">
+                    ${membersB.map(m => `<div class="px-[0.65em] py-[0.14em] rounded-[0.3em] bg-white/85 text-slate-950 font-black text-[0.98em] border-r-[0.24em] shadow" style="border-right-color: ${colorB};">${escapeHtml(m)}</div>`).join('')}
+                </div>` : ''}
+            </div>`;
+        }
+
+        function renderAllObsViews(state) {
+            const popA = Number(state.teamA?.score) !== prevScoreA;
+            const popB = Number(state.teamB?.score) !== prevScoreB;
+            prevScoreA = Number(state.teamA?.score) || 0;
+            prevScoreB = Number(state.teamB?.score) || 0;
+
+            const markupFull = state.layout === 'vertical' ? createVerticalScoreboardMarkup(state, false) : createHorizontalScoreboardMarkup(state, false);
+            const markupPrev = state.layout === 'vertical' ? createVerticalScoreboardMarkup(state, true) : createHorizontalScoreboardMarkup(state, true);
+
+            const obsEl = document.getElementById('obs-scoreboard-container');
+            if (obsEl && isObsMode) {
+                obsEl.innerHTML = markupFull;
+                if (popA) obsEl.querySelectorAll('[data-score-target="A"]').forEach(n => n.classList.add('animate-score-pop'));
+                if (popB) obsEl.querySelectorAll('[data-score-target="B"]').forEach(n => n.classList.add('animate-score-pop'));
+            }
+
+            const prevEl = document.getElementById('admin-preview-container');
+            if (prevEl && !isObsMode) {
+                prevEl.innerHTML = markupPrev;
+                if (popA) prevEl.querySelectorAll('[data-score-target="A"]').forEach(n => n.classList.add('animate-score-pop'));
+                if (popB) prevEl.querySelectorAll('[data-score-target="B"]').forEach(n => n.classList.add('animate-score-pop'));
+                syncObsControls(state);
+            }
+        }
+
+        function syncObsControls(state) {
+            document.getElementById('obs-url-display').textContent = getObsUrl();
+            const roomInput = document.getElementById('input-room-id');
+            if (roomInput && document.activeElement !== roomInput) roomInput.value = currentRoomId;
+
+            const isVert = state.layout === 'vertical';
+            document.getElementById('layout-btn-horizontal').className = !isVert
+                ? 'flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-lime-400 text-slate-950 font-black'
+                : 'flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-slate-400 hover:text-white font-bold';
+            document.getElementById('layout-btn-vertical').className = isVert
+                ? 'flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-lime-400 text-slate-950 font-black'
+                : 'flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-slate-400 hover:text-white font-bold';
+
+            const showMembers = state.showMembers !== false;
+            const badge = document.getElementById('toggle-members-badge');
+            badge.textContent = showMembers ? 'ON' : 'OFF';
+            badge.className = showMembers
+                ? 'px-1.5 py-0.5 rounded bg-lime-400 text-slate-950 font-black text-[11px]'
+                : 'px-1.5 py-0.5 rounded bg-slate-700 text-slate-300 font-black text-[11px]';
+
+            const phaseInput = document.getElementById('input-phase-custom');
+            if (phaseInput && document.activeElement !== phaseInput) phaseInput.value = state.phase || '';
+            document.getElementById('input-phase-color').value = state.phaseColor || '#0047AB';
+
+            document.querySelectorAll('.phase-preset-btn').forEach(btn => {
+                btn.className = btn.dataset.phase === state.phase
+                    ? 'phase-preset-btn py-1.5 px-1 rounded-xl font-black text-xs border bg-amber-400 text-slate-950 border-amber-300'
+                    : 'phase-preset-btn py-1.5 px-1 rounded-xl font-black text-xs border bg-slate-950 text-slate-300 border-slate-700';
+            });
+
+            const targetWins = Number(state.targetWins) || 2;
+            const targetInput = document.getElementById('input-target-wins');
+            if (targetInput && document.activeElement !== targetInput) targetInput.value = targetWins;
+            document.querySelectorAll('.target-preset-btn').forEach(btn => {
+                btn.className = Number(btn.dataset.target) === targetWins
+                    ? 'target-preset-btn py-2 px-2 rounded-xl font-black text-xs border bg-amber-400 text-slate-950 border-amber-300'
+                    : 'target-preset-btn py-2 px-2 rounded-xl font-black text-xs border bg-slate-950 text-slate-300 border-slate-700';
+            });
+
+            const nameA = document.getElementById('input-name-a');
+            if (nameA && document.activeElement !== nameA) nameA.value = state.teamA.name || '';
+            const memA = document.getElementById('input-members-a');
+            if (memA && document.activeElement !== memA) memA.value = state.teamA.members || '';
+            const scA = document.getElementById('input-score-a');
+            if (scA && document.activeElement !== scA) scA.value = state.teamA.score ?? 0;
+            const cA = state.teamA.color || '#0047AB';
+            document.getElementById('accent-bar-a').style.backgroundColor = cA;
+            document.getElementById('color-hex-a').textContent = cA.toUpperCase();
+            document.getElementById('input-color-a').value = cA;
+            document.getElementById('win-tag-a').classList.toggle('hidden', (Number(state.teamA.score) || 0) < targetWins);
+
+            const nameB = document.getElementById('input-name-b');
+            if (nameB && document.activeElement !== nameB) nameB.value = state.teamB.name || '';
+            const memB = document.getElementById('input-members-b');
+            if (memB && document.activeElement !== memB) memB.value = state.teamB.members || '';
+            const scB = document.getElementById('input-score-b');
+            if (scB && document.activeElement !== scB) scB.value = state.teamB.score ?? 0;
+            const cB = state.teamB.color || '#EC4899';
+            document.getElementById('accent-bar-b').style.backgroundColor = cB;
+            document.getElementById('color-hex-b').textContent = cB.toUpperCase();
+            document.getElementById('input-color-b').value = cB;
+            document.getElementById('win-tag-b').classList.toggle('hidden', (Number(state.teamB.score) || 0) < targetWins);
+        }
+
+        function syncObsResultBackToTournament(obsState) {
+            if (!activeObsContext) return;
+            const t = tournaments.find(x => x.id === activeObsContext.tournamentId);
+            if (!t) return;
+            const sA = Number(obsState.teamA?.score) || 0;
+            const sB = Number(obsState.teamB?.score) || 0;
+            const target = Number(obsState.targetWins) || 2;
+            const nameA = obsState.teamA?.name || '';
+            const nameB = obsState.teamB?.name || '';
+
+            t.teamMeta = t.teamMeta || {};
+            if (nameA) t.teamMeta[nameA] = { members: obsState.teamA.members || '', color: obsState.teamA.color || '#0047AB' };
+            if (nameB) t.teamMeta[nameB] = { members: obsState.teamB.members || '', color: obsState.teamB.color || '#EC4899' };
+
+            if (activeObsContext.type === 'yosen') {
+                const block = (t.yosenBlocks || []).find(b => b.id === activeObsContext.blockId);
+                const match = block?.matches?.find(m => m.id === activeObsContext.matchId);
+                if (match) {
+                    match.teamA = nameA || match.teamA;
+                    match.teamB = nameB || match.teamB;
+                    match.scoreA = sA;
+                    match.scoreB = sB;
+                    match.targetWins = target;
+                    match.roomId = currentRoomId;
+                }
+            } else if (activeObsContext.type === 'honsen') {
+                const match = t.honsenRounds?.[activeObsContext.roundIdx]?.matches?.[activeObsContext.matchIdx];
+                if (match) {
+                    match.teamA = nameA || match.teamA;
+                    match.teamB = nameB || match.teamB;
+                    match.scoreA = sA;
+                    match.scoreB = sB;
+                    match.targetWins = target;
+                    match.roomId = currentRoomId;
+                    if (sA >= target && sA > sB) match.winner = match.teamA;
+                    else if (sB >= target && sB > sA) match.winner = match.teamB;
+                    else match.winner = '';
+                    propagateHonsenWinners(t.honsenRounds);
+                }
+            }
+            saveTournaments();
+        }
+
+        async function persistObsState(nextState, skipBroadcast = false) {
+            currentState = { ...nextState, updatedAt: Date.now() };
+            syncObsResultBackToTournament(currentState);
+            renderAllObsViews(currentState);
+
+            try {
+                localStorage.setItem(`splascore_state_${currentRoomId}`, JSON.stringify(currentState));
+            } catch (e) {}
+
+            if (!skipBroadcast && broadcastChannel) {
+                broadcastChannel.postMessage({ type: 'STATE_UPDATE', payload: currentState });
+            }
+
+            if (!isObsMode && window.location.protocol !== 'blob:') {
+                try {
+                    window.history.replaceState({}, '', `${window.location.pathname}?room=${encodeURIComponent(currentRoomId)}`);
+                } catch (e) {}
+            }
+
+            if (db) {
+                try {
+                    isLocalWriteInProgress = true;
+                    await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'scoreboards', currentRoomId), currentState, { merge: true });
+                } catch (e) {}
+                finally {
+                    setTimeout(() => { isLocalWriteInProgress = false; }, 120);
+                }
+            }
+        }
+
+        function subscribeToRoom(roomId) {
+            currentRoomId = sanitizeRoomId(roomId);
+            if (broadcastChannel) broadcastChannel.close();
+            if ('BroadcastChannel' in window) {
+                broadcastChannel = new BroadcastChannel(`splascore_room_${currentRoomId}`);
+                broadcastChannel.onmessage = (ev) => {
+                    if (ev.data?.type === 'STATE_UPDATE') {
+                        currentState = { ...DEFAULT_OBS_STATE, ...ev.data.payload };
+                        renderAllObsViews(currentState);
+                    }
+                };
+            }
+
+            try {
+                const cached = localStorage.getItem(`splascore_state_${currentRoomId}`);
+                if (cached) {
+                    const p = JSON.parse(cached);
+                    if (p?.teamA && p?.teamB) currentState = { ...DEFAULT_OBS_STATE, ...p };
+                }
+            } catch (e) {}
+
+            renderAllObsViews(currentState);
+
+            if (!db) {
+                updateSyncStatus('local', 'ローカル同期中');
+                return;
+            }
+            if (unsubscribeRoomSnapshot) unsubscribeRoomSnapshot();
+            unsubscribeRoomSnapshot = onSnapshot(doc(db, 'artifacts', appId, 'public', 'data', 'scoreboards', currentRoomId), (snap) => {
+                if (isLocalWriteInProgress) return;
+                if (snap.exists()) {
+                    currentState = { ...DEFAULT_OBS_STATE, ...snap.data() };
+                    renderAllObsViews(currentState);
+                } else {
+                    persistObsState(currentState, true);
+                }
+                updateSyncStatus('cloud', `クラウド同期 (${currentRoomId})`);
+            }, () => updateSyncStatus('local', 'ローカル同期'));
+        }
+
+        function subscribeToTournamentCloud(tournamentId) {
+            if (!db || !tournamentId) return;
+            if (unsubscribeTournamentSnapshot) unsubscribeTournamentSnapshot();
+            unsubscribeTournamentSnapshot = onSnapshot(doc(db, 'artifacts', appId, 'public', 'data', 'tournaments', tournamentId), (snap) => {
+                if (!snap.exists()) return;
+                const incoming = snap.data();
+                if (!incoming?.name) return;
+                if (isViewerMode) {
+                    tournaments = [incoming];
+                    activeTournamentId = incoming.id;
+                    renderTournamentDashboardScreen();
+                    if (window.lucide) window.lucide.createIcons();
+                }
+            });
+        }
+
+        async function initFirebase() {
+            if (!activeFirebaseConfig?.apiKey) {
+                updateSyncStatus('local', 'ローカル同期');
+                if (!isViewerMode) subscribeToRoom(currentRoomId);
+                return;
+            }
+            try {
+                const app = getApps().length > 0 ? getApps()[0] : initializeApp(activeFirebaseConfig);
+                const auth = getAuth(app);
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+                db = getFirestore(app);
+                if (isViewerMode) {
+                    updateSyncStatus('cloud', '観戦ライブ同期中');
+                    subscribeToTournamentCloud(activeTournamentId);
+                } else {
+                    subscribeToRoom(currentRoomId);
+                    syncActiveTournamentToCloud();
+                }
+            } catch (e) {
+                updateSyncStatus('local', 'ローカル同期');
+                if (!isViewerMode) subscribeToRoom(currentRoomId);
+            }
+        }
+
+        function showScreen(screenName) {
+            document.getElementById('view-tournament-list').classList.toggle('hidden', screenName !== 'list');
+            document.getElementById('view-tournament-dashboard').classList.toggle('hidden', screenName !== 'dashboard');
+            document.getElementById('view-obs-manager').classList.toggle('hidden', screenName !== 'obs');
+            if (screenName === 'list') renderTournamentListScreen();
+            if (screenName === 'dashboard') renderTournamentDashboardScreen();
+            if (screenName === 'obs') renderAllObsViews(currentState);
+            if (window.lucide) window.lucide.createIcons();
+        }
+
+        function renderTournamentListScreen() {
+            const container = document.getElementById('tournament-cards-container');
+            document.getElementById('tournament-count-badge').textContent = `${tournaments.length}大会`;
+            container.innerHTML = tournaments.map(t => `
+                <button type="button" data-select-tournament="${escapeHtml(t.id)}" class="w-full text-left px-5 py-4 sm:py-5 rounded-2xl bg-slate-950 hover:bg-slate-800/90 border-2 border-slate-700 hover:border-lime-400 transition group flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-md">
+                    <div class="flex flex-wrap items-baseline gap-3 min-w-0">
+                        <span class="text-lg sm:text-xl font-black text-white group-hover:text-lime-300 truncate">${escapeHtml(t.name)}</span>
+                        <span class="text-sm sm:text-base font-bold text-slate-300">${escapeHtml(t.dateText || '')}</span>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-900 text-slate-400 border border-slate-800">${escapeHtml(t.slug || 'cup')}</span>
+                        <span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-900 text-cyan-300 border border-slate-700">予選${(t.yosenBlocks || []).length}枠 / 本戦${t.honsenTeamCount || 4}チーム</span>
+                        <i data-lucide="chevron-right" class="w-5 h-5 text-slate-500 group-hover:text-lime-400"></i>
+                    </div>
+                </button>
+            `).join('');
+
+            container.querySelectorAll('[data-select-tournament]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    activeTournamentId = btn.dataset.selectTournament;
+                    showScreen('dashboard');
+                });
+            });
+        }
+
+        function openObsManagerForEntry(tournament, entry) {
+            activeObsContext = {
+                type: entry.type,
+                tournamentId: tournament.id,
+                blockId: entry.blockId,
+                roundIdx: entry.roundIdx,
+                matchIdx: entry.matchIdx,
+                matchId: entry.matchId,
+                defaultRoomId: entry.roomId
+            };
+
+            document.getElementById('obs-mgr-context-badge').textContent = `${tournament.name} / ${entry.shortLabel}`;
+            document.getElementById('obs-mgr-match-title').textContent = `${entry.teamA} vs ${entry.teamB}`;
+
+            const spectateEntries = getSpectateMatchEntries(tournament);
+            const switcher = document.getElementById('obs-mgr-pool-switcher');
+            const buttonsWrap = document.getElementById('obs-mgr-pool-buttons');
+
+            if (spectateEntries.length > 0) {
+                switcher.classList.remove('hidden');
+                document.getElementById('obs-mgr-switcher-label').textContent = '観戦マッチ切替:';
+                buttonsWrap.innerHTML = spectateEntries.map((sp, i) => {
+                    const active = sp.matchId === entry.matchId;
+                    return `<button type="button" data-switch-sp="${escapeHtml(sp.matchId)}" class="px-2.5 py-1 rounded-lg text-[11px] font-black border transition ${active ? 'bg-lime-400 text-slate-950 border-lime-300' : 'bg-slate-800 text-slate-300 border-slate-700 hover:border-slate-500'}">観戦${i + 1}: ${escapeHtml(sp.teamA)} vs ${escapeHtml(sp.teamB)}</button>`;
+                }).join('');
+                buttonsWrap.querySelectorAll('[data-switch-sp]').forEach(btn => {
+                    btn.addEventListener('click', () => {
+                        const nextEntry = spectateEntries.find(x => x.matchId === btn.dataset.switchSp);
+                        if (nextEntry) openObsManagerForEntry(tournament, nextEntry);
+                    });
+                });
+            } else {
+                switcher.classList.add('hidden');
+            }
+
+            const metaA = tournament.teamMeta?.[entry.teamA] || { members: 'メンバー1\nメンバー2\nメンバー3\nメンバー4', color: '#0047AB' };
+            const metaB = tournament.teamMeta?.[entry.teamB] || { members: 'メンバー1\nメンバー2\nメンバー3\nメンバー4', color: '#EC4899' };
+
+            subscribeToRoom(entry.roomId);
+            persistObsState({
+                ...currentState,
+                phase: entry.type === 'yosen' ? `予選 ${entry.shortLabel.split(' ')[0]}` : (entry.shortLabel.split(' ')[0] || '本戦'),
+                targetWins: entry.targetWins || 2,
+                teamA: { name: entry.teamA, members: metaA.members, score: entry.scoreA, color: metaA.color },
+                teamB: { name: entry.teamB, members: metaB.members, score: entry.scoreB, color: metaB.color === metaA.color ? '#EC4899' : metaB.color }
+            });
+            showScreen('obs');
+        }
+
+        function renderTournamentDashboardScreen() {
+            const t = getActiveTournament();
+            if (!t) {
+                showScreen('list');
+                return;
+            }
+            const advanceCount = Math.max(1, Number(t.advancePerBlock) || 2);
+            const honsenSize = Number(t.honsenTeamCount) || 4;
+
+            document.getElementById('dashboard-tournament-title').textContent = t.name;
+            document.getElementById('dashboard-tournament-date').textContent = t.dateText || '';
+            document.getElementById('dashboard-tournament-id-chip').textContent = `大会ID: ${t.slug || 'cup1'}`;
+            document.getElementById('yosen-advance-badge').textContent = `各上位 ${advanceCount}チーム 進出`;
+            document.getElementById('honsen-size-badge').textContent = `本戦 ${honsenSize}チーム制`;
+
+            if (isViewerMode) {
+                document.getElementById('btn-back-to-tournaments').classList.add('hidden');
+                document.getElementById('dashboard-admin-actions').classList.add('hidden');
+                document.getElementById('viewer-mode-banner').classList.remove('hidden');
+                document.getElementById('btn-add-yosen-block').classList.add('hidden');
+                document.getElementById('btn-sync-qualifiers-to-honsen').classList.add('hidden');
+            }
+
+            const spEntries = getSpectateMatchEntries(t);
+            document.getElementById('spectate-count-badge').textContent = String(spEntries.length);
+            const spBar = document.getElementById('dashboard-spectate-bar');
+            const spList = document.getElementById('dashboard-spectate-list');
+            if (spEntries.length > 0) {
+                spBar.classList.remove('hidden');
+                document.getElementById('btn-edit-spectate-from-bar').classList.toggle('hidden', isViewerMode);
+                spList.innerHTML = spEntries.map((sp, i) => `
+                    <button type="button" data-sp-id="${escapeHtml(sp.matchId)}" class="px-3.5 py-2 rounded-xl bg-slate-950 ${isViewerMode ? 'cursor-default' : 'hover:bg-indigo-900/70 hover:border-lime-400'} border border-indigo-400/50 text-left flex items-center gap-2 transition">
+                        <span class="px-1.5 py-0.5 rounded bg-indigo-500/30 text-indigo-200 font-black text-[10px]">観戦${i + 1}</span>
+                        <span class="text-xs font-black text-white">${escapeHtml(sp.teamA)} <span class="text-lime-400 font-esports">${sp.scoreA}-${sp.scoreB}</span> ${escapeHtml(sp.teamB)}</span>
+                    </button>
+                `).join('');
+                if (!isViewerMode) {
+                    spList.querySelectorAll('[data-sp-id]').forEach(btn => {
+                        btn.addEventListener('click', () => {
+                            const found = spEntries.find(x => x.matchId === btn.dataset.spId);
+                            if (found) openObsManagerForEntry(t, found);
+                        });
+                    });
+                }
+            } else {
+                spBar.classList.add('hidden');
+            }
+
+            const yosenEl = document.getElementById('yosen-blocks-container');
+            yosenEl.innerHTML = (t.yosenBlocks || []).map(block => {
+                const standings = computeBlockStandings(block);
+                const firstRoom = block.matches?.[0]?.roomId || '';
+                return `
+                <button type="button" data-open-yosen="${escapeHtml(block.id)}" class="w-full text-left p-3.5 rounded-2xl bg-slate-950 hover:bg-slate-900 border-2 border-slate-700 hover:border-lime-400 transition shadow-md">
+                    <div class="flex items-center justify-between gap-2 mb-2">
+                        <span class="text-xs font-black text-lime-400">${escapeHtml(block.name)}</span>
+                        <span class="text-[10px] font-mono text-slate-400">${escapeHtml(firstRoom)}</span>
+                    </div>
+                    <div class="grid grid-cols-2 gap-x-3 gap-y-1.5">
+                        ${standings.map((st, idx) => `
+                            <div class="flex items-center justify-between gap-1 text-xs sm:text-sm font-black truncate ${idx < advanceCount ? 'text-white' : 'text-slate-400'}">
+                                <span class="truncate">${escapeHtml(st.name)}</span>
+                                <span class="shrink-0 flex items-center gap-1">
+                                    <span class="text-[10px] font-mono text-slate-400">${st.wins}勝</span>
+                                    ${idx < advanceCount ? '<span class="text-[9px] px-1.5 py-0.2 rounded bg-amber-400 text-slate-950 font-black">進出</span>' : ''}
+                                </span>
+                            </div>
+                        `).join('')}
+                    </div>
+                </button>`;
+            }).join('');
+
+            yosenEl.querySelectorAll('[data-open-yosen]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    if (isViewerMode) openViewerBlockDetailModal(btn.dataset.openYosen);
+                    else openYosenActionModal(btn.dataset.openYosen);
+                });
+            });
+
+            const honsenEl = document.getElementById('honsen-bracket-container');
+            const rounds = t.honsenRounds || [];
+            const champion = rounds[rounds.length - 1]?.matches?.[0]?.winner || '';
+            const spSet = new Set(t.spectateMatchIds || []);
+
+            honsenEl.innerHTML = `
+            <div class="flex items-stretch gap-4">
+                ${rounds.map((round, rIdx) => `
+                    <div class="flex flex-col justify-around shrink-0">
+                        <div class="text-[11px] font-black text-center text-cyan-300 mb-2">${escapeHtml(round.label)}</div>
+                        <div class="flex-1 flex flex-col justify-around gap-2">
+                            ${(round.matches || []).map((m, mIdx) => {
+                                const isBye = m.teamB === 'BYE';
+                                const isSp = spSet.has(m.id);
+                                return `
+                                <div class="w-44 sm:w-48">
+                                    <div class="flex items-center justify-between gap-1 mb-1 px-0.5">
+                                        <span class="text-[9px] font-mono text-slate-400 truncate">${escapeHtml(m.roomId)}</span>
+                                        ${isSp ? '<span class="px-1.5 py-0.2 rounded bg-indigo-500/30 text-indigo-200 text-[9px] font-black">観戦</span>' : (isBye ? '<span class="text-[9px] text-slate-500">シード</span>' : '')}
+                                    </div>
+                                    <button type="button" data-open-honsen="${rIdx}:${mIdx}" class="w-full text-left rounded-xl bg-slate-950 border-2 ${m.winner ? 'border-amber-400/70' : 'border-slate-700'} hover:border-lime-400 transition overflow-hidden shadow-md">
+                                        <div class="px-2.5 py-1.5 flex items-center justify-between gap-1.5 border-b border-slate-800 ${m.winner && m.winner === m.teamA ? 'bg-amber-400/15 text-amber-300' : 'text-white'}">
+                                            <span class="text-xs font-black truncate">${escapeHtml(m.teamA)}</span>
+                                            <span class="font-esports font-black text-xs shrink-0">${isBye ? '-' : (m.scoreA ?? 0)}</span>
+                                        </div>
+                                        <div class="px-2.5 py-1.5 flex items-center justify-between gap-1.5 ${m.winner && m.winner === m.teamB ? 'bg-amber-400/15 text-amber-300' : 'text-slate-200'}">
+                                            <span class="text-xs font-black truncate">${isBye ? '（シード通過）' : escapeHtml(m.teamB)}</span>
+                                            <span class="font-esports font-black text-xs shrink-0">${isBye ? '-' : (m.scoreB ?? 0)}</span>
+                                        </div>
+                                    </button>
+                                </div>`;
+                            }).join('')}
+                        </div>
+                    </div>
+                `).join('')}
+
+                <div class="flex flex-col justify-center items-start pl-2 shrink-0">
+                    <div class="px-4 py-3 rounded-2xl border-2 ${champion ? 'border-amber-400 bg-amber-400/15' : 'border-slate-700 bg-slate-950'} text-center shadow-lg">
+                        <div class="font-esports font-black text-base sm:text-lg text-amber-400">WIN!</div>
+                        <div class="text-xs sm:text-sm font-black text-white mt-0.5">${champion ? escapeHtml(champion) : '優勝チーム未定'}</div>
+                    </div>
+                </div>
+            </div>`;
+
+            honsenEl.querySelectorAll('[data-open-honsen]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    if (isViewerMode) return;
+                    const [rIdx, mIdx] = btn.dataset.openHonsen.split(':').map(Number);
+                    openHonsenActionModal(rIdx, mIdx);
+                });
+            });
+        }
+
+        let pendingActionContext = null;
+
+        function openYosenActionModal(blockId) {
+            const t = getActiveTournament();
+            const block = (t?.yosenBlocks || []).find(b => b.id === blockId);
+            if (!block) return;
+            const firstMatch = block.matches?.[0];
+            pendingActionContext = { type: 'yosen', blockId, matchId: firstMatch?.id };
+
+            document.getElementById('action-modal-badge').textContent = '予選ブロックメニュー';
+            document.getElementById('action-modal-title').textContent = `${block.name}（${block.teams.join(' / ')}）`;
+            document.getElementById('action-modal-room-hint').textContent = `OBSルームID: ${firstMatch?.roomId || '-'}`;
+
+            const spBtn = document.getElementById('btn-toggle-spectate-from-action');
+            const isSp = firstMatch && (t.spectateMatchIds || []).includes(firstMatch.id);
+            spBtn.textContent = isSp ? '観戦解除' : '観戦追加';
+
+            document.getElementById('action-modal-results-body').innerHTML = (block.matches || []).map(m => `
+                <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                    <div class="flex items-center justify-between text-[11px]">
+                        <span class="font-bold text-slate-400">第${m.poolNumber}試合（${m.targetWins}本先取）</span>
+                        <span class="font-mono text-indigo-300">${escapeHtml(m.roomId)}</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <span class="flex-1 text-xs sm:text-sm font-black text-white truncate text-right">${escapeHtml(m.teamA)}</span>
+                        <input type="number" min="0" max="99" data-ym-a="${escapeHtml(m.id)}" value="${m.scoreA ?? 0}" class="w-14 shrink-0 bg-slate-900 border border-slate-700 rounded-lg py-1 text-center font-esports font-black text-sm text-white">
+                        <span class="text-xs font-black text-slate-500">-</span>
+                        <input type="number" min="0" max="99" data-ym-b="${escapeHtml(m.id)}" value="${m.scoreB ?? 0}" class="w-14 shrink-0 bg-slate-900 border border-slate-700 rounded-lg py-1 text-center font-esports font-black text-sm text-white">
+                        <span class="flex-1 text-xs sm:text-sm font-black text-white truncate">${escapeHtml(m.teamB)}</span>
+                    </div>
+                </div>
+            `).join('');
+
+            document.getElementById('match-action-modal').classList.remove('hidden');
+            if (window.lucide) window.lucide.createIcons();
+        }
+
+        function openHonsenActionModal(roundIdx, matchIdx) {
+            const t = getActiveTournament();
+            const match = t?.honsenRounds?.[roundIdx]?.matches?.[matchIdx];
+            if (!match) return;
+            pendingActionContext = { type: 'honsen', roundIdx, matchIdx, matchId: match.id };
+
+            document.getElementById('action-modal-badge').textContent = `本戦 ${match.roundLabel}`;
+            document.getElementById('action-modal-title').textContent = `${match.teamA} vs ${match.teamB}`;
+            document.getElementById('action-modal-room-hint').textContent = `OBSルームID: ${match.roomId}`;
+
+            const spBtn = document.getElementById('btn-toggle-spectate-from-action');
+            spBtn.textContent = (t.spectateMatchIds || []).includes(match.id) ? '観戦解除' : '観戦追加';
+
+            document.getElementById('action-modal-results-body').innerHTML = `
+                <div class="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div class="p-2.5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-1">
+                            <label class="block text-[11px] font-bold text-slate-400">チームA 名前 ＆ 得点</label>
+                            <div class="flex items-center gap-2">
+                                <input type="text" id="edit-hm-team-a" value="${escapeHtml(match.teamA)}" class="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-black text-white">
+                                <input type="number" id="edit-hm-score-a" min="0" max="99" value="${match.scoreA ?? 0}" class="w-14 shrink-0 bg-slate-950 border border-slate-700 rounded-lg py-1.5 text-center font-esports font-black text-sm text-white">
+                            </div>
+                        </div>
+                        <div class="p-2.5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-1">
+                            <label class="block text-[11px] font-bold text-slate-400">チームB 名前 ＆ 得点</label>
+                            <div class="flex items-center gap-2">
+                                <input type="text" id="edit-hm-team-b" value="${escapeHtml(match.teamB)}" class="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-black text-white">
+                                <input type="number" id="edit-hm-score-b" min="0" max="99" value="${match.scoreB ?? 0}" class="w-14 shrink-0 bg-slate-950 border border-slate-700 rounded-lg py-1.5 text-center font-esports font-black text-sm text-white">
+                            </div>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-bold text-amber-300 mb-1">勝者（次のラウンドへ自動進出）</label>
+                        <select id="edit-hm-winner" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs font-black text-white">
+                            <option value="">未確定（スコアから自動判定）</option>
+                            <option value="A" ${match.winner && match.winner === match.teamA ? 'selected' : ''}>${escapeHtml(match.teamA)} の勝利</option>
+                            <option value="B" ${match.winner && match.winner === match.teamB ? 'selected' : ''}>${escapeHtml(match.teamB)} の勝利</option>
+                        </select>
+                    </div>
+                </div>
+            `;
+
+            document.getElementById('match-action-modal').classList.remove('hidden');
+            if (window.lucide) window.lucide.createIcons();
+        }
+
+        function openViewerBlockDetailModal(blockId) {
+            const t = getActiveTournament();
+            const block = (t?.yosenBlocks || []).find(b => b.id === blockId);
+            if (!block) return;
+            document.getElementById('viewer-block-modal-title').textContent = `${block.name}（${block.teams.join(' / ')}）`;
+            document.getElementById('viewer-block-modal-body').innerHTML = (block.matches || []).map(m => `
+                <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2">
+                    <span class="text-[11px] font-bold text-slate-400 shrink-0">第${m.poolNumber}試合</span>
+                    <div class="flex-1 flex items-center justify-center gap-2.5 min-w-0">
+                        <span class="flex-1 text-right text-xs sm:text-sm font-black text-white truncate">${escapeHtml(m.teamA)}</span>
+                        <span class="px-2.5 py-0.5 rounded-lg bg-slate-900 border border-slate-700 font-esports font-black text-xs sm:text-sm text-lime-400 shrink-0">${m.scoreA ?? 0} - ${m.scoreB ?? 0}</span>
+                        <span class="flex-1 text-left text-xs sm:text-sm font-black text-white truncate">${escapeHtml(m.teamB)}</span>
+                    </div>
+                </div>
+            `).join('');
+            document.getElementById('viewer-block-detail-modal').classList.remove('hidden');
+        }
+
+        function openSpectateConfigModal() {
+            const t = getActiveTournament();
+            if (!t) return;
+            const allEntries = getAllMatchEntries(t);
+            const selectedSet = new Set(t.spectateMatchIds || []);
+            document.getElementById('spectate-candidates-list').innerHTML = allEntries.map(item => {
+                const checked = selectedSet.has(item.matchId);
+                return `
+                <label class="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-950 border ${checked ? 'border-lime-400' : 'border-slate-800'} cursor-pointer">
+                    <div class="flex items-center gap-2.5 min-w-0">
+                        <input type="checkbox" data-sp-check="${escapeHtml(item.matchId)}" ${checked ? 'checked' : ''} class="w-4 h-4 accent-lime-400">
+                        <div class="min-w-0">
+                            <div class="text-xs font-black text-white truncate">${escapeHtml(item.fullLabel)}：${escapeHtml(item.teamA)} vs ${escapeHtml(item.teamB)}</div>
+                            <div class="text-[10px] font-mono text-indigo-300">${escapeHtml(item.roomId)}</div>
+                        </div>
+                    </div>
+                </label>`;
+            }).join('');
+
+            document.querySelectorAll('[data-sp-check]').forEach(cb => {
+                cb.addEventListener('change', () => {
+                    t.spectateMatchIds = Array.from(document.querySelectorAll('[data-sp-check]:checked')).map(x => x.dataset.spCheck);
+                    saveTournaments();
+                    renderTournamentDashboardScreen();
+                });
+            });
+
+            document.getElementById('spectate-config-modal').classList.remove('hidden');
+        }
+
+        function openUpdateBracketModal() {
+            const t = getActiveTournament();
+            if (!t) return;
+            document.getElementById('update-advance-per-block').value = String(t.advancePerBlock || 2);
+            document.getElementById('update-honsen-size').value = String(t.honsenTeamCount || 4);
+
+            const blocksHtml = (t.yosenBlocks || []).map(block => `
+                <div class="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-2">
+                    <input type="text" data-upd-bname="${escapeHtml(block.id)}" value="${escapeHtml(block.name)}" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-xs font-black text-lime-400">
+                    <textarea rows="2" data-upd-bteams="${escapeHtml(block.id)}" class="w-full bg-slate-900 border border-slate-700 rounded-xl p-2 text-xs font-bold text-white">${escapeHtml((block.teams || []).join(', '))}</textarea>
+                </div>
+            `).join('');
+
+            const r1Matches = t.honsenRounds?.[0]?.matches || [];
+            const honsenHtml = r1Matches.map((m, idx) => `
+                <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 flex flex-wrap items-center gap-2">
+                    <span class="text-[11px] font-mono text-cyan-300 w-32 shrink-0">${escapeHtml(m.roomId)}</span>
+                    <input type="text" data-upd-hma="${idx}" value="${escapeHtml(m.teamA)}" class="flex-1 min-w-[110px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-black text-white">
+                    <span class="text-xs font-black text-slate-500">vs</span>
+                    <input type="text" data-upd-hmb="${idx}" value="${escapeHtml(m.teamB)}" class="flex-1 min-w-[110px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-black text-white">
+                </div>
+            `).join('');
+
+            document.getElementById('update-bracket-form-body').innerHTML = `
+                <div class="space-y-2.5"><h4 class="text-xs font-black text-lime-400">予選ブロック</h4>${blocksHtml}</div>
+                <div class="space-y-2.5"><h4 class="text-xs font-black text-cyan-400">本戦1回戦</h4>${honsenHtml}</div>
+            `;
+            document.getElementById('update-bracket-modal').classList.remove('hidden');
+        }
+
+        function bindAllEvents() {
+            document.getElementById('btn-home-logo').addEventListener('click', () => { if (!isViewerMode) showScreen('list'); });
+            document.getElementById('btn-back-to-tournaments').addEventListener('click', () => showScreen('list'));
+            document.getElementById('btn-back-to-dashboard').addEventListener('click', () => showScreen('dashboard'));
+            document.getElementById('btn-switch-obs').addEventListener('click', () => window.open(getObsUrl(), '_blank'));
+
+            document.getElementById('btn-viewer-reload').addEventListener('click', () => {
+                if (db) subscribeToTournamentCloud(activeTournamentId);
+                else {
+                    tournaments = loadTournaments();
+                    renderTournamentDashboardScreen();
+                }
+                showToast('最新の対戦表を表示しました');
+            });
+
+            let tMode = 'add';
+            document.getElementById('btn-open-add-tournament').addEventListener('click', () => {
+                tMode = 'add';
+                const n = tournaments.length + 1;
+                document.getElementById('tournament-modal-title').textContent = '大会を追加する';
+                document.getElementById('tournament-edit-selector-wrap').classList.add('hidden');
+                document.getElementById('btn-delete-tournament').classList.add('hidden');
+                document.getElementById('input-tournament-name').value = `大会${n}`;
+                document.getElementById('input-tournament-date').value = '00月00日 00:00 ~';
+                document.getElementById('input-tournament-slug').value = `cup${n}`;
+                document.getElementById('tournament-modal').classList.remove('hidden');
+            });
+
+            document.getElementById('btn-open-edit-tournaments').addEventListener('click', () => {
+                tMode = 'edit';
+                document.getElementById('tournament-modal-title').textContent = '大会を編集する';
+                document.getElementById('tournament-edit-selector-wrap').classList.remove('hidden');
+                document.getElementById('btn-delete-tournament').classList.remove('hidden');
+                const sel = document.getElementById('select-edit-tournament');
+                sel.innerHTML = tournaments.map(t => `<option value="${escapeHtml(t.id)}">${escapeHtml(t.name)}</option>`).join('');
+                sel.value = activeTournamentId;
+                const cur = getActiveTournament();
+                document.getElementById('input-tournament-name').value = cur.name;
+                document.getElementById('input-tournament-date').value = cur.dateText || '';
+                document.getElementById('input-tournament-slug').value = cur.slug || 'cup1';
+                document.getElementById('tournament-modal').classList.remove('hidden');
+            });
+
+            document.getElementById('select-edit-tournament').addEventListener('change', (e) => {
+                const cur = tournaments.find(x => x.id === e.target.value);
+                if (cur) {
+                    document.getElementById('input-tournament-name').value = cur.name;
+                    document.getElementById('input-tournament-date').value = cur.dateText || '';
+                    document.getElementById('input-tournament-slug').value = cur.slug || 'cup1';
+                }
+            });
+
+            document.getElementById('btn-save-tournament-modal').addEventListener('click', () => {
+                const name = document.getElementById('input-tournament-name').value.trim() || '新規大会';
+                const dateText = document.getElementById('input-tournament-date').value.trim() || '00月00日 00:00 ~';
+                const slug = sanitizeSlug(document.getElementById('input-tournament-slug').value, `cup${tournaments.length + 1}`);
+
+                if (tMode === 'add') {
+                    const yosen = [
+                        { id: `blk-${Date.now()}-1`, blockNumber: 1, name: 'Aブロック', teams: ['チーム1', 'チーム2', 'チーム3'], matches: buildYosenMatchesForTeams(slug, 1, ['チーム1', 'チーム2', 'チーム3'], 2) },
+                        { id: `blk-${Date.now()}-2`, blockNumber: 2, name: 'Bブロック', teams: ['チーム4', 'チーム5', 'チーム6'], matches: buildYosenMatchesForTeams(slug, 2, ['チーム4', 'チーム5', 'チーム6'], 2) }
+                    ];
+                    const newT = {
+                        id: `t-${Date.now()}`,
+                        slug,
+                        name,
+                        dateText,
+                        advancePerBlock: 2,
+                        honsenTeamCount: 4,
+                        spectateMatchIds: [],
+                        teamMeta: {},
+                        yosenBlocks: yosen,
+                        honsenRounds: buildHonsenRounds(slug, 4, ['チーム1', 'チーム2', 'チーム4', 'チーム5'], 2)
+                    };
+                    tournaments.push(newT);
+                    activeTournamentId = newT.id;
+                    saveTournaments();
+                    document.getElementById('tournament-modal').classList.add('hidden');
+                    showScreen('dashboard');
+                } else {
+                    const cur = tournaments.find(x => x.id === document.getElementById('select-edit-tournament').value);
+                    if (cur) {
+                        cur.name = name;
+                        cur.dateText = dateText;
+                        cur.slug = slug;
+                        (cur.yosenBlocks || []).forEach((b, bIdx) => {
+                            const bNum = b.blockNumber || (bIdx + 1);
+                            (b.matches || []).forEach((m, mIdx) => { m.roomId = buildYosenRoomId(slug, bNum, m.poolNumber || (mIdx + 1)); });
+                        });
+                        (cur.honsenRounds || []).forEach((r, rIdx) => {
+                            (r.matches || []).forEach((m, mIdx) => { m.roomId = buildHonsenRoomId(slug, rIdx + 1, mIdx + 1); });
+                        });
+                        saveTournaments();
+                        document.getElementById('tournament-modal').classList.add('hidden');
+                        renderTournamentListScreen();
+                    }
+                }
+            });
+
+            document.getElementById('btn-delete-tournament').addEventListener('click', () => {
+                const delId = document.getElementById('select-edit-tournament').value;
+                tournaments = tournaments.filter(x => x.id !== delId);
+                if (tournaments.length > 0) activeTournamentId = tournaments[0].id;
+                saveTournaments();
+                document.getElementById('tournament-modal').classList.add('hidden');
+                renderTournamentListScreen();
+            });
+
+            document.getElementById('btn-close-tournament-modal').addEventListener('click', () => document.getElementById('tournament-modal').classList.add('hidden'));
+            document.getElementById('btn-cancel-tournament-modal').addEventListener('click', () => document.getElementById('tournament-modal').classList.add('hidden'));
+
+            document.getElementById('btn-open-create-bracket').addEventListener('click', () => {
+                const t = getActiveTournament();
+                const teams = [];
+                (t?.yosenBlocks || []).forEach(b => (b.teams || []).forEach(name => { if (!teams.includes(name)) teams.push(name); }));
+                document.getElementById('input-bracket-teams').value = teams.join('\n');
+                document.getElementById('create-bracket-modal').classList.remove('hidden');
+            });
+            document.getElementById('btn-close-create-bracket').addEventListener('click', () => document.getElementById('create-bracket-modal').classList.add('hidden'));
+            document.getElementById('btn-cancel-create-bracket').addEventListener('click', () => document.getElementById('create-bracket-modal').classList.add('hidden'));
+
+            document.getElementById('btn-exec-create-bracket').addEventListener('click', () => {
+                const t = getActiveTournament();
+                if (!t) return;
+                const lines = document.getElementById('input-bracket-teams').value.split('\n').map(l => l.trim()).filter(Boolean);
+                if (lines.length < 2) {
+                    showToast('2チーム以上入力してください', 'error');
+                    return;
+                }
+                const parsed = [];
+                t.teamMeta = t.teamMeta || {};
+                lines.forEach((line, idx) => {
+                    const [rawName, rawMembers] = line.split(/[:：]/);
+                    const name = rawName.trim();
+                    parsed.push(name);
+                    t.teamMeta[name] = {
+                        members: rawMembers ? parseMembersList(rawMembers).join('\n') : 'メンバー1\nメンバー2\nメンバー3\nメンバー4',
+                        color: INK_COLORS[idx % INK_COLORS.length].hex
+                    };
+                });
+                if (document.getElementById('select-bracket-shuffle').value === 'shuffle') {
+                    for (let i = parsed.length - 1; i > 0; i--) {
+                        const j = Math.floor(Math.random() * (i + 1));
+                        [parsed[i], parsed[j]] = [parsed[j], parsed[i]];
+                    }
+                }
+                const blockCount = Number(document.getElementById('select-yosen-block-count').value);
+                const advanceCount = Math.max(1, Number(document.getElementById('select-yosen-advance-count').value) || 2);
+                const honsenOpt = document.getElementById('select-honsen-team-count').value;
+                t.advancePerBlock = advanceCount;
+
+                if (blockCount === 0) {
+                    t.yosenBlocks = [];
+                    const hSize = honsenOpt === 'auto' ? parsed.length : Number(honsenOpt);
+                    t.honsenTeamCount = hSize;
+                    t.honsenRounds = buildHonsenRounds(t.slug, hSize, parsed, 2);
+                } else {
+                    const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+                    const blocks = Array.from({ length: blockCount }, (_, i) => ({
+                        id: `blk-${Date.now()}-${i + 1}`,
+                        blockNumber: i + 1,
+                        name: `${letters[i] || (i + 1)}ブロック`,
+                        teams: [],
+                        matches: []
+                    }));
+                    parsed.forEach((name, idx) => blocks[idx % blockCount].teams.push(name));
+                    blocks.forEach((b, idx) => { b.matches = buildYosenMatchesForTeams(t.slug, idx + 1, b.teams, 2); });
+                    t.yosenBlocks = blocks;
+                    const hSize = honsenOpt === 'auto' ? Math.max(2, blockCount * advanceCount) : Number(honsenOpt);
+                    t.honsenTeamCount = hSize;
+                    t.honsenRounds = buildHonsenRounds(t.slug, hSize, getQualifiedTeamsFromYosen(t), 2);
+                }
+                saveTournaments();
+                document.getElementById('create-bracket-modal').classList.add('hidden');
+                renderTournamentDashboardScreen();
+                showToast('対戦表を作成しました');
+            });
+
+            document.getElementById('btn-add-yosen-block').addEventListener('click', () => {
+                const t = getActiveTournament();
+                if (!t) return;
+                t.yosenBlocks = t.yosenBlocks || [];
+                const nextNum = t.yosenBlocks.length + 1;
+                const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+                const teams = [`チーム${nextNum * 3 - 2}`, `チーム${nextNum * 3 - 1}`, `チーム${nextNum * 3}`];
+                t.yosenBlocks.push({
+                    id: `blk-${Date.now()}`,
+                    blockNumber: nextNum,
+                    name: `${letters[nextNum - 1] || nextNum}ブロック`,
+                    teams,
+                    matches: buildYosenMatchesForTeams(t.slug, nextNum, teams, 2)
+                });
+                saveTournaments();
+                renderTournamentDashboardScreen();
+            });
+
+            document.getElementById('btn-sync-qualifiers-to-honsen').addEventListener('click', () => {
+                const t = getActiveTournament();
+                if (!t) return;
+                const q = getQualifiedTeamsFromYosen(t);
+                t.honsenRounds = buildHonsenRounds(t.slug, Math.max(2, Number(t.honsenTeamCount) || q.length), q, 2);
+                saveTournaments();
+                renderTournamentDashboardScreen();
+                showToast('予選通過チームを本戦へ反映しました');
+            });
+
+            document.getElementById('btn-open-update-bracket').addEventListener('click', openUpdateBracketModal);
+            document.getElementById('btn-close-update-bracket').addEventListener('click', () => document.getElementById('update-bracket-modal').classList.add('hidden'));
+            document.getElementById('btn-cancel-update-bracket').addEventListener('click', () => document.getElementById('update-bracket-modal').classList.add('hidden'));
+
+            document.getElementById('btn-rebuild-honsen-size').addEventListener('click', () => {
+                const t = getActiveTournament();
+                if (!t) return;
+                t.advancePerBlock = Math.max(1, Number(document.getElementById('update-advance-per-block').value) || 2);
+                t.honsenTeamCount = Math.max(2, Number(document.getElementById('update-honsen-size').value) || 4);
+                t.honsenRounds = buildHonsenRounds(t.slug, t.honsenTeamCount, getQualifiedTeamsFromYosen(t), 2);
+                saveTournaments();
+                openUpdateBracketModal();
+                showToast(`本戦を${t.honsenTeamCount}チーム制で再構築しました`);
+            });
+
+            document.getElementById('btn-save-update-bracket').addEventListener('click', () => {
+                const t = getActiveTournament();
+                if (!t) return;
+                t.advancePerBlock = Math.max(1, Number(document.getElementById('update-advance-per-block').value) || 2);
+                t.honsenTeamCount = Math.max(2, Number(document.getElementById('update-honsen-size').value) || 4);
+                (t.yosenBlocks || []).forEach((block, idx) => {
+                    const nEl = document.querySelector(`[data-upd-bname="${block.id}"]`);
+                    const tEl = document.querySelector(`[data-upd-bteams="${block.id}"]`);
+                    if (nEl) block.name = nEl.value.trim() || block.name;
+                    if (tEl) {
+                        const newTeams = tEl.value.split(/[\n,、]+/).map(s => s.trim()).filter(Boolean);
+                        if (newTeams.length >= 2 && newTeams.join('|') !== (block.teams || []).join('|')) {
+                            block.teams = newTeams;
+                            block.matches = buildYosenMatchesForTeams(t.slug, block.blockNumber || (idx + 1), newTeams, 2);
+                        }
+                    }
+                });
+                (t.honsenRounds?.[0]?.matches || []).forEach((m, idx) => {
+                    const aEl = document.querySelector(`[data-upd-hma="${idx}"]`);
+                    const bEl = document.querySelector(`[data-upd-hmb="${idx}"]`);
+                    if (aEl) m.teamA = aEl.value.trim() || m.teamA;
+                    if (bEl) m.teamB = bEl.value.trim() || m.teamB;
+                    if (m.teamB === 'BYE') m.winner = m.teamA;
+                });
+                propagateHonsenWinners(t.honsenRounds);
+                saveTournaments();
+                document.getElementById('update-bracket-modal').classList.add('hidden');
+                renderTournamentDashboardScreen();
+            });
+
+            document.getElementById('btn-close-action-modal').addEventListener('click', () => document.getElementById('match-action-modal').classList.add('hidden'));
+            document.getElementById('btn-cancel-action-modal').addEventListener('click', () => document.getElementById('match-action-modal').classList.add('hidden'));
+
+            document.getElementById('btn-toggle-spectate-from-action').addEventListener('click', () => {
+                const t = getActiveTournament();
+                if (!t || !pendingActionContext?.matchId) return;
+                t.spectateMatchIds = t.spectateMatchIds || [];
+                const idx = t.spectateMatchIds.indexOf(pendingActionContext.matchId);
+                if (idx >= 0) t.spectateMatchIds.splice(idx, 1);
+                else t.spectateMatchIds.push(pendingActionContext.matchId);
+                saveTournaments();
+                renderTournamentDashboardScreen();
+                document.getElementById('btn-toggle-spectate-from-action').textContent = idx >= 0 ? '観戦追加' : '観戦解除';
+            });
+
+            document.getElementById('btn-action-open-obs').addEventListener('click', () => {
+                const t = getActiveTournament();
+                if (!t || !pendingActionContext) return;
+                document.getElementById('match-action-modal').classList.add('hidden');
+                const entry = getAllMatchEntries(t).find(x => x.matchId === pendingActionContext.matchId);
+                if (entry) openObsManagerForEntry(t, entry);
+            });
+
+            document.getElementById('btn-save-action-results').addEventListener('click', () => {
+                const t = getActiveTournament();
+                if (!t || !pendingActionContext) return;
+                if (pendingActionContext.type === 'yosen') {
+                    const block = (t.yosenBlocks || []).find(b => b.id === pendingActionContext.blockId);
+                    (block?.matches || []).forEach(m => {
+                        const aEl = document.querySelector(`[data-ym-a="${m.id}"]`);
+                        const bEl = document.querySelector(`[data-ym-b="${m.id}"]`);
+                        if (aEl) m.scoreA = Math.max(0, Number(aEl.value) || 0);
+                        if (bEl) m.scoreB = Math.max(0, Number(bEl.value) || 0);
+                    });
+                } else if (pendingActionContext.type === 'honsen') {
+                    const match = t.honsenRounds?.[pendingActionContext.roundIdx]?.matches?.[pendingActionContext.matchIdx];
+                    if (match) {
+                        match.teamA = document.getElementById('edit-hm-team-a').value.trim() || match.teamA;
+                        match.teamB = document.getElementById('edit-hm-team-b').value.trim() || match.teamB;
+                        match.scoreA = Math.max(0, Number(document.getElementById('edit-hm-score-a').value) || 0);
+                        match.scoreB = Math.max(0, Number(document.getElementById('edit-hm-score-b').value) || 0);
+                        const winSel = document.getElementById('edit-hm-winner').value;
+                        const target = Number(match.targetWins) || 2;
+                        if (winSel === 'A') match.winner = match.teamA;
+                        else if (winSel === 'B') match.winner = match.teamB;
+                        else if (match.scoreA >= target && match.scoreA > match.scoreB) match.winner = match.teamA;
+                        else if (match.scoreB >= target && match.scoreB > match.scoreA) match.winner = match.teamB;
+                        else match.winner = '';
+                        propagateHonsenWinners(t.honsenRounds);
+                    }
+                }
+                saveTournaments();
+                document.getElementById('match-action-modal').classList.add('hidden');
+                renderTournamentDashboardScreen();
+                showToast('試合結果を反映しました');
+            });
+
+            document.getElementById('btn-open-spectate-modal').addEventListener('click', openSpectateConfigModal);
+            document.getElementById('btn-edit-spectate-from-bar').addEventListener('click', openSpectateConfigModal);
+            document.getElementById('btn-close-spectate-modal').addEventListener('click', () => document.getElementById('spectate-config-modal').classList.add('hidden'));
+            document.getElementById('btn-done-spectate-modal').addEventListener('click', () => document.getElementById('spectate-config-modal').classList.add('hidden'));
+
+            document.getElementById('btn-open-share-bracket').addEventListener('click', () => {
+                const t = getActiveTournament();
+                if (!t) return;
+                let savedBase = '';
+                try {
+                    savedBase = localStorage.getItem(SHARE_BASE_URL_STORAGE_KEY) || '';
+                } catch (e) {}
+                const baseInput = document.getElementById('input-share-https-base-url');
+                if (baseInput) baseInput.value = savedBase;
+
+                const shareUrl = buildViewerShareUrl(t, savedBase);
+                document.getElementById('input-share-bracket-url').value = shareUrl;
+                document.getElementById('share-mode-sync-badge').textContent = db ? 'リアルタイムクラウド同期' : 'スナップショット共有';
+                const isHttpsGenerated = /^https:\/\//i.test(shareUrl);
+                document.getElementById('share-local-file-warning').classList.toggle('hidden', isHttpsGenerated);
+                document.getElementById('share-bracket-modal').classList.remove('hidden');
+            });
+
+            document.getElementById('input-share-https-base-url')?.addEventListener('input', (e) => {
+                const t = getActiveTournament();
+                if (!t) return;
+                const val = e.target.value.trim();
+                try {
+                    localStorage.setItem(SHARE_BASE_URL_STORAGE_KEY, val);
+                } catch (err) {}
+                const shareUrl = buildViewerShareUrl(t, val);
+                document.getElementById('input-share-bracket-url').value = shareUrl;
+                document.getElementById('share-local-file-warning').classList.toggle('hidden', /^https:\/\//i.test(shareUrl));
+            });
+
+            document.getElementById('btn-close-share-modal').addEventListener('click', () => document.getElementById('share-bracket-modal').classList.add('hidden'));
+            document.getElementById('btn-done-share-modal').addEventListener('click', () => document.getElementById('share-bracket-modal').classList.add('hidden'));
+            document.getElementById('btn-copy-share-bracket-url').addEventListener('click', () => {
+                const inp = document.getElementById('input-share-bracket-url');
+                inp.select();
+                try {
+                    document.execCommand('copy');
+                    showToast('視聴者向けURLをコピーしました');
+                } catch (e) {
+                    showToast('コピーに失敗しました', 'error');
+                }
+            });
+            document.getElementById('btn-preview-viewer-tab').addEventListener('click', () => {
+                const u = document.getElementById('input-share-bracket-url').value;
+                if (u) window.open(u, '_blank');
+            });
+
+            document.getElementById('btn-close-viewer-block-modal').addEventListener('click', () => document.getElementById('viewer-block-detail-modal').classList.add('hidden'));
+            document.getElementById('btn-done-viewer-block-modal').addEventListener('click', () => document.getElementById('viewer-block-detail-modal').classList.add('hidden'));
+
+            document.getElementById('btn-copy-obs-url').addEventListener('click', () => {
+                const temp = document.createElement('textarea');
+                temp.value = getObsUrl();
+                document.body.appendChild(temp);
+                temp.select();
+                try {
+                    document.execCommand('copy');
+                    showToast('OBS用URLをコピーしました');
+                } catch (e) {}
+                temp.remove();
+            });
+
+            document.getElementById('btn-toggle-members').addEventListener('click', () => persistObsState({ ...currentState, showMembers: currentState.showMembers === false }));
+            document.getElementById('layout-btn-horizontal').addEventListener('click', () => persistObsState({ ...currentState, layout: 'horizontal' }));
+            document.getElementById('layout-btn-vertical').addEventListener('click', () => persistObsState({ ...currentState, layout: 'vertical' }));
+            document.getElementById('bg-toggle-checker').addEventListener('click', () => {
+                const st = document.getElementById('preview-stage');
+                st.classList.add('checkerboard-bg');
+                st.classList.remove('bg-slate-950');
+            });
+            document.getElementById('bg-toggle-dark').addEventListener('click', () => {
+                const st = document.getElementById('preview-stage');
+                st.classList.remove('checkerboard-bg');
+                st.classList.add('bg-slate-950');
+            });
+
+            document.getElementById('btn-apply-room').addEventListener('click', () => {
+                subscribeToRoom(document.getElementById('input-room-id').value);
+                showToast('ルームIDを切り替えました');
+            });
+            document.getElementById('btn-reset-match-room-id').addEventListener('click', () => {
+                if (activeObsContext?.defaultRoomId) {
+                    subscribeToRoom(activeObsContext.defaultRoomId);
+                    showToast('標準ルームIDに戻しました');
+                }
+            });
+
+            document.querySelectorAll('.phase-preset-btn').forEach(btn => btn.addEventListener('click', () => persistObsState({ ...currentState, phase: btn.dataset.phase })));
+            document.getElementById('input-phase-custom').addEventListener('input', (e) => persistObsState({ ...currentState, phase: e.target.value }));
+            document.querySelectorAll('[data-phase-color]').forEach(btn => btn.addEventListener('click', () => persistObsState({ ...currentState, phaseColor: btn.dataset.phaseColor })));
+            document.getElementById('input-phase-color').addEventListener('input', (e) => persistObsState({ ...currentState, phaseColor: e.target.value }));
+
+            document.querySelectorAll('.target-preset-btn').forEach(btn => btn.addEventListener('click', () => persistObsState({ ...currentState, targetWins: Number(btn.dataset.target) })));
+            document.getElementById('btn-target-minus').addEventListener('click', () => persistObsState({ ...currentState, targetWins: Math.max(1, (Number(currentState.targetWins) || 2) - 1) }));
+            document.getElementById('btn-target-plus').addEventListener('click', () => persistObsState({ ...currentState, targetWins: Math.min(99, (Number(currentState.targetWins) || 2) + 1) }));
+            document.getElementById('input-target-wins').addEventListener('change', (e) => persistObsState({ ...currentState, targetWins: Math.max(1, Number(e.target.value) || 2) }));
+
+            document.getElementById('btn-swap-teams').addEventListener('click', () => persistObsState({ ...currentState, teamA: { ...currentState.teamB }, teamB: { ...currentState.teamA } }));
+            document.getElementById('btn-reset-scores').addEventListener('click', () => persistObsState({ ...currentState, teamA: { ...currentState.teamA, score: 0 }, teamB: { ...currentState.teamB, score: 0 } }));
+
+            ['a', 'b'].forEach(side => {
+                const key = side === 'a' ? 'teamA' : 'teamB';
+                const wrap = document.getElementById(`color-presets-${side}`);
+                const label = wrap.querySelector('label');
+                INK_COLORS.forEach(c => {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'w-9 h-9 rounded-xl border-2 border-slate-700 hover:scale-110 transition';
+                    btn.style.backgroundColor = c.hex;
+                    btn.addEventListener('click', () => persistObsState({ ...currentState, [key]: { ...currentState[key], color: c.hex } }));
+                    wrap.insertBefore(btn, label);
+                });
+                document.getElementById(`input-color-${side}`).addEventListener('input', (e) => persistObsState({ ...currentState, [key]: { ...currentState[key], color: e.target.value } }));
+                document.getElementById(`input-name-${side}`).addEventListener('input', (e) => persistObsState({ ...currentState, [key]: { ...currentState[key], name: e.target.value } }));
+                document.getElementById(`input-members-${side}`).addEventListener('input', (e) => persistObsState({ ...currentState, [key]: { ...currentState[key], members: e.target.value } }));
+                document.getElementById(`btn-plus-${side}`).addEventListener('click', () => persistObsState({ ...currentState, [key]: { ...currentState[key], score: Math.min(99, (Number(currentState[key].score) || 0) + 1) } }));
+                document.getElementById(`btn-minus-${side}`).addEventListener('click', () => persistObsState({ ...currentState, [key]: { ...currentState[key], score: Math.max(0, (Number(currentState[key].score) || 0) - 1) } }));
+                document.getElementById(`btn-reset-${side}`).addEventListener('click', () => persistObsState({ ...currentState, [key]: { ...currentState[key], score: 0 } }));
+                document.getElementById(`input-score-${side}`).addEventListener('change', (e) => persistObsState({ ...currentState, [key]: { ...currentState[key], score: Math.max(0, Math.min(99, Number(e.target.value) || 0)) } }));
+            });
+
+            document.getElementById('btn-open-cloud-modal').addEventListener('click', () => {
+                const dCfg = loadDiscordAuthConfig();
+                document.getElementById('input-discord-auth-enabled').checked = Boolean(dCfg.enabled);
+                document.getElementById('input-discord-client-id').value = dCfg.clientId || DEFAULT_DISCORD_CLIENT_ID;
+                document.getElementById('input-discord-redirect-uri').value = dCfg.redirectUri || '';
+                document.getElementById('input-discord-allowed-ids').value = dCfg.allowedUserIds || DEFAULT_DISCORD_ALLOWED_ID;
+                document.getElementById('input-custom-firebase-config').value = activeFirebaseConfig ? JSON.stringify(activeFirebaseConfig, null, 2) : '';
+                document.getElementById('cloud-config-modal').classList.remove('hidden');
+                if (window.lucide) window.lucide.createIcons();
+            });
+            document.getElementById('btn-close-cloud-modal').addEventListener('click', () => document.getElementById('cloud-config-modal').classList.add('hidden'));
+            document.getElementById('btn-cancel-cloud-modal').addEventListener('click', () => document.getElementById('cloud-config-modal').classList.add('hidden'));
+            document.getElementById('btn-save-firebase-config').addEventListener('click', () => {
+                const nextDiscordCfg = {
+                    enabled: document.getElementById('input-discord-auth-enabled').checked,
+                    clientId: document.getElementById('input-discord-client-id').value.trim() || DEFAULT_DISCORD_CLIENT_ID,
+                    redirectUri: document.getElementById('input-discord-redirect-uri').value.trim(),
+                    allowedUserIds: document.getElementById('input-discord-allowed-ids').value.trim() || DEFAULT_DISCORD_ALLOWED_ID
+                };
+                saveDiscordAuthConfig(nextDiscordCfg);
+                refreshLoginScreenLabels(nextDiscordCfg);
+
+                const rawFb = document.getElementById('input-custom-firebase-config').value.trim();
+                if (!rawFb) {
+                    localStorage.removeItem(CUSTOM_FB_STORAGE_KEY);
+                    activeFirebaseConfig = null;
+                    document.getElementById('cloud-config-modal').classList.add('hidden');
+                    showToast('設定を保存しました');
+                    verifyDiscordAccessIfRequired().then((authorized) => {
+                        if (authorized) initFirebase();
+                    });
+                    return;
+                }
+                try {
+                    const cleaned = rawFb.replace(/^[^{]*/, '').replace(/[^}]*$/, '');
+                    const parsed = JSON.parse(cleaned);
+                    if (!parsed.apiKey || !parsed.projectId) throw new Error('Invalid');
+                    localStorage.setItem(CUSTOM_FB_STORAGE_KEY, JSON.stringify(parsed));
+                    activeFirebaseConfig = parsed;
+                    document.getElementById('cloud-config-modal').classList.add('hidden');
+                    showToast('設定を保存しました。再読み込みします...');
+                    setTimeout(() => window.location.reload(), 600);
+                } catch (e) {
+                    showToast('Firebase JSON形式を確認してください', 'error');
+                }
+            });
+            document.getElementById('btn-clear-firebase-config').addEventListener('click', () => {
+                localStorage.removeItem(CUSTOM_FB_STORAGE_KEY);
+                localStorage.removeItem(DISCORD_AUTH_CONFIG_KEY);
+                sessionStorage.removeItem(DISCORD_SESSION_KEY);
+                activeFirebaseConfig = null;
+                updateDiscordUserChip(null);
+                document.getElementById('cloud-config-modal').classList.add('hidden');
+                showToast('設定をクリアしました');
+                verifyDiscordAccessIfRequired();
+            });
+
+            document.getElementById('btn-login-screen-discord')?.addEventListener('click', () => {
+                redirectToDiscordOAuth(loadDiscordAuthConfig());
+            });
+            document.getElementById('btn-login-screen-settings')?.addEventListener('click', () => {
+                document.getElementById('btn-open-cloud-modal').click();
+            });
+            document.getElementById('btn-discord-logout')?.addEventListener('click', () => {
+                try {
+                    sessionStorage.removeItem(DISCORD_SESSION_KEY);
+                } catch (e) {}
+                updateDiscordUserChip(null);
+                verifyDiscordAccessIfRequired();
+            });
+        }
+
+        (async function bootstrapApp() {
+            if (isObsMode) {
+                document.body.classList.add('obs-mode');
+                document.getElementById('login-first-screen').classList.add('hidden');
+                document.getElementById('obs-fullscreen-view').classList.remove('hidden');
+                initFirebase();
+            } else if (isViewerMode) {
+                document.getElementById('login-first-screen').classList.add('hidden');
+                document.getElementById('app-shell').classList.remove('hidden');
+                document.getElementById('btn-switch-obs').classList.add('hidden');
+                document.getElementById('btn-open-cloud-modal').classList.add('hidden');
+                bindAllEvents();
+                initFirebase();
+                showScreen('dashboard');
+            } else {
+                bindAllEvents();
+                const authorized = await verifyDiscordAccessIfRequired();
+                if (authorized) {
+                    initFirebase();
+                }
+            }
+        })();
+    </script>
+</body>
+</html>
